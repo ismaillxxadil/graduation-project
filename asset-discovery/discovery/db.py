@@ -9,7 +9,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+VOLUME_COLUMNS = ("orig_bytes", "resp_bytes", "orig_pkts", "resp_pkts", "duration_us")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cursor (
@@ -103,7 +104,12 @@ CREATE TABLE IF NOT EXISTS interactions (
     transport TEXT NOT NULL,
     protocol TEXT,
     outcome TEXT NOT NULL,
-    observed_at_us INTEGER NOT NULL
+    observed_at_us INTEGER NOT NULL,
+    orig_bytes INTEGER,
+    resp_bytes INTEGER,
+    orig_pkts INTEGER,
+    resp_pkts INTEGER,
+    duration_us INTEGER
 );
 CREATE TABLE IF NOT EXISTS changes (
     change_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -167,7 +173,7 @@ def connect_state(path: str | Path, read_only: bool = False) -> sqlite3.Connecti
         con.execute("PRAGMA journal_mode=WAL")
         con.execute("PRAGMA synchronous=FULL")
         version = con.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, SCHEMA_VERSION):
+        if version not in (0, 1, 2, 3, SCHEMA_VERSION):
             con.close()
             raise ValueError(f"unsupported Module 5 schema version: {version}")
         if version == 0:
@@ -175,9 +181,20 @@ def connect_state(path: str | Path, read_only: bool = False) -> sqlite3.Connecti
                 "BEGIN IMMEDIATE;\n" + SCHEMA +
                 f"PRAGMA user_version={SCHEMA_VERSION};\nCOMMIT;"
             )
+        elif version == 3:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                _add_volume_columns(con)
+                con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+            else:
+                con.execute("COMMIT")
         elif version in (1, 2):
             con.execute("BEGIN IMMEDIATE")
             try:
+                _add_volume_columns(con)
                 if version == 1:
                     columns = {row[1] for row in con.execute("PRAGMA table_info(interactions)")}
                     if "communication_id" not in columns:
@@ -218,10 +235,31 @@ def connect_state(path: str | Path, read_only: bool = False) -> sqlite3.Connecti
                 raise
             else:
                 con.execute("COMMIT")
-    if read_only and version not in (1, 2, SCHEMA_VERSION):
+    if read_only and version not in (1, 2, 3, SCHEMA_VERSION):
         con.close()
         raise ValueError(f"unsupported Module 5 schema version: {version}")
     return con
+
+
+def _add_volume_columns(con: sqlite3.Connection) -> None:
+    """Schema v4: copy edge weights onto interactions and backfill them from stored events."""
+    columns = {row[1] for row in con.execute("PRAGMA table_info(interactions)")}
+    for column in VOLUME_COLUMNS:
+        if column not in columns:
+            con.execute(f"ALTER TABLE interactions ADD COLUMN {column} INTEGER")
+    tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "events" not in tables:
+        return
+    con.execute(
+        "UPDATE interactions SET "
+        "orig_bytes=(SELECT json_extract(e.data_json,'$.orig_bytes') FROM events e WHERE e.event_id=interactions.event_id),"
+        "resp_bytes=(SELECT json_extract(e.data_json,'$.resp_bytes') FROM events e WHERE e.event_id=interactions.event_id),"
+        "orig_pkts=(SELECT json_extract(e.data_json,'$.orig_pkts') FROM events e WHERE e.event_id=interactions.event_id),"
+        "resp_pkts=(SELECT json_extract(e.data_json,'$.resp_pkts') FROM events e WHERE e.event_id=interactions.event_id),"
+        "duration_us=(SELECT CAST(ROUND(json_extract(e.data_json,'$.duration_seconds')*1000000) AS INTEGER) "
+        "FROM events e WHERE e.event_id=interactions.event_id) "
+        "WHERE EXISTS (SELECT 1 FROM events e WHERE e.event_id=interactions.event_id AND json_valid(e.data_json))"
+    )
 
 
 @contextmanager

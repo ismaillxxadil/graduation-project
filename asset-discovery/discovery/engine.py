@@ -22,6 +22,7 @@ from .db import (
 from .rules import (
     SUPPORTED_TYPES,
     connection_rule,
+    connection_volume,
     dhcp_rule,
     scope_for,
     software_rule,
@@ -30,6 +31,7 @@ from .rules import (
 
 IDENTITY_WINDOW_US = 10_000_000
 CORRELATION_WINDOW_US = 100_000
+LEASE_CONTINUITY_US = 3_600 * 1_000_000
 DEFAULT_DORMANT_AFTER_US = 3_600 * 1_000_000
 DEFAULT_EXPIRED_AFTER_US = 24 * 3_600 * 1_000_000
 
@@ -40,7 +42,19 @@ def _identity_key(ip: str | None = None, mac: str | None = None) -> str:
 
 def _ensure_asset(con, scope: str, key: str, state: str, seen: int, ip: str | None = None,
                   initial_lifecycle: str = "active") -> str:
-    row = con.execute("SELECT asset_id FROM assets WHERE scope=? AND identity_key=?", (scope, key)).fetchone()
+    row = None
+    if ip and key.startswith("ip:"):
+        # A DHCP ACK proves which MAC owns this IP from that moment on, so traffic
+        # observed after the assignment belongs to the MAC device (problem 2).
+        row = con.execute(
+            "SELECT x.asset_id FROM addresses x JOIN assets a ON a.asset_id=x.asset_id "
+            "WHERE x.scope=? AND x.ip=? AND x.association_state='assigned' "
+            "AND a.identity_key LIKE 'mac:%' AND x.first_seen_us <= ? "
+            "ORDER BY x.first_seen_us DESC LIMIT 1",
+            (scope, ip, seen),
+        ).fetchone()
+    if row is None:
+        row = con.execute("SELECT asset_id FROM assets WHERE scope=? AND identity_key=?", (scope, key)).fetchone()
     if row:
         asset_id = row[0]
     else:
@@ -159,8 +173,20 @@ def _reconcile_assignment(con, target_id: str, scope: str, ip: str, mac: str,
         "AND observed_at_us < ? LIMIT 1",
         (row["asset_id"], seen, row["asset_id"], seen, row["asset_id"], row["asset_id"], seen),
     ).fetchone()
-    compatible = (row["first_seen_us"] <= seen + IDENTITY_WINDOW_US and
-                  row["last_seen_us"] >= seen - IDENTITY_WINDOW_US and not prior_state)
+    if not prior_state:
+        compatible = (row["first_seen_us"] <= seen + IDENTITY_WINDOW_US and
+                      row["last_seen_us"] >= seen - IDENTITY_WINDOW_US)
+    else:
+        # The IP device talked before this ACK (e.g. Module 5 started on a running
+        # network). Its history fits the lease when it was still talking close to the
+        # ACK and no other MAC has ever been linked to this IP. A long silence before
+        # the ACK, or another MAC, means the IP was probably reused: keep the conflict.
+        other_mac = con.execute(
+            "SELECT 1 FROM addresses WHERE scope=? AND ip=? AND mac IS NOT NULL AND lower(mac)!=? "
+            "AND asset_id NOT IN (?,?) LIMIT 1",
+            (scope, ip, mac.lower(), row["asset_id"], target_id),
+        ).fetchone()
+        compatible = row["last_seen_us"] >= seen - LEASE_CONTINUITY_US and not other_mac
     if compatible:
         _merge_asset(con, row["asset_id"], target_id, event_id, seen, ip, mac)
     else:
@@ -231,16 +257,19 @@ def _connection(con, obs: dict) -> None:
                    {"asset_id": target_id, "ip": rule["target_ip"], "port": rule["target_port"],
                     "protocol": rule["protocol"], "state": rule["service_state"]})
     interaction_id = stable_id("interaction", obs["event_id"])
+    volume = connection_volume(data)
     con.execute(
         "INSERT OR IGNORE INTO interactions(interaction_id,communication_id,event_id,evidence_id,scope,source_asset_id,target_asset_id,"
-        "source_ip,target_ip,source_port,target_port,transport,protocol,outcome,observed_at_us) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "source_ip,target_ip,source_port,target_port,transport,protocol,outcome,observed_at_us,"
+        "orig_bytes,resp_bytes,orig_pkts,resp_pkts,duration_us) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (interaction_id, communication_id, obs["event_id"], evidence_id, scope, source_id, target_id, rule["source_ip"],
          rule["target_ip"], rule["source_port"], rule["target_port"], rule["transport"], rule["protocol"],
-         outcome, obs["observed_at_us"]),
+         outcome, obs["observed_at_us"], volume["orig_bytes"], volume["resp_bytes"], volume["orig_pkts"],
+         volume["resp_pkts"], volume["duration_us"]),
     )
     add_change(con, "interaction", interaction_id, obs["event_id"], "observed", obs["observed_at_us"],
                {"outcome": outcome, "communication_id": communication_id,
-                "correlated_sighting": correlated})
+                "correlated_sighting": correlated, **volume})
 
 
 def _dhcp(con, obs: dict) -> None:
@@ -392,8 +421,14 @@ def maintain(state_path: str, now_us: int | None = None,
                 "(SELECT MAX(i.observed_at_us) FROM interactions i "
                 " WHERE i.source_asset_id=a.asset_id OR i.target_asset_id=a.asset_id) AS interaction_seen_us, "
                 "(SELECT MAX(s.last_seen_us) FROM services s WHERE s.asset_id=a.asset_id) AS service_seen_us, "
-                "(SELECT MAX(c.last_seen_us) FROM software_claims c WHERE c.asset_id=a.asset_id) AS software_seen_us "
-                "FROM assets a ORDER BY a.asset_id"
+                "(SELECT MAX(c.last_seen_us) FROM software_claims c WHERE c.asset_id=a.asset_id) AS software_seen_us, "
+                "(SELECT MAX(v.observed_at_us) FROM evidence v WHERE v.kind='dhcp' AND v.subject_id=a.asset_id "
+                " AND v.observed_at_us <= ?) AS dhcp_seen_us, "
+                "(SELECT MAX(v.observed_at_us + CAST(json_extract(v.claim_json,'$.rule.lease_seconds') * 1000000 AS INTEGER)) "
+                " FROM evidence v WHERE v.kind='dhcp' AND v.subject_id=a.asset_id AND v.observed_at_us <= ? "
+                " AND json_extract(v.claim_json,'$.rule.assigned_ip') IS NOT NULL) AS lease_end_us "
+                "FROM assets a ORDER BY a.asset_id",
+                (now_us, now_us),
             ).fetchall()
             transitions = []
             for asset in rows:
@@ -403,14 +438,17 @@ def maintain(state_path: str, now_us: int | None = None,
                     asset["service_seen_us"] or 0,
                     asset["software_seen_us"] or 0,
                 ) or None
-                reference_us = activity_us or asset["first_seen_us"]
-                age_us = max(0, now_us - reference_us)
-                if activity_us is None:
-                    desired = "expired" if age_us >= expired_after_us else "dormant"
-                elif age_us < dormant_after_us:
+                # A DHCP message is not activity (it never makes a device active), but a
+                # renewal or an unexpired lease keeps a quiet device visible as dormant
+                # instead of expired (paper 5.2, problem 1).
+                presence_us = max(activity_us or 0, asset["dhcp_seen_us"] or 0) or asset["first_seen_us"]
+                presence_age_us = max(0, now_us - presence_us)
+                lease_valid = bool(asset["lease_end_us"]) and asset["lease_end_us"] > now_us
+                expired = presence_age_us >= expired_after_us and not lease_valid
+                if activity_us is not None and now_us - activity_us < dormant_after_us:
                     desired = "active"
                 else:
-                    desired = "expired" if age_us >= expired_after_us else "dormant"
+                    desired = "expired" if expired else "dormant"
                 if desired != asset["lifecycle_state"]:
                     transitions.append((asset, desired, activity_us))
             if transitions:

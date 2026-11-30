@@ -4,3 +4,9 @@ research_notes/
 
 # PDFs live outside the repo (~/GP/module)
 *.pdf
+
+# Module 6 local secrets, data and venv
+twin-graph/.env
+twin-graph/data/
+twin-graph/.venv/
+__pycache__/

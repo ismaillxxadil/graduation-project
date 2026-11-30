@@ -1,0 +1,13 @@
+{
+  "comment": "Subnet to zone names, from network/TOPOLOGY.md (VLANs 10-40). First match wins. Anything unmatched gets default_zone.",
+  "default_zone": "external",
+  "zones": [
+    {"name": "users",       "cidrs": ["10.10.10.0/24"], "description": "VLAN 10: pc1, pc2"},
+    {"name": "dmz",         "cidrs": ["10.10.20.0/24"], "description": "VLAN 20: web1"},
+    {"name": "application", "cidrs": ["10.10.25.0/24"], "description": "VLAN 25: app1"},
+    {"name": "database",    "cidrs": ["10.10.30.0/24"], "description": "VLAN 30: db1"},
+    {"name": "management",  "cidrs": ["10.10.35.0/24"], "description": "VLAN 35: srv1, files1"},
+    {"name": "iot",         "cidrs": ["10.10.40.0/24"], "description": "VLAN 40: iot1, iot2 (isolated)"},
+    {"name": "lab_mgmt",    "cidrs": ["172.20.20.0/24"], "description": "containerlab management network", "noise": true}
+  ]
+}

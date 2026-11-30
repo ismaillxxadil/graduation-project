@@ -1,0 +1,25 @@
+# Neo4j Community for the Module 6 twin graph.
+# Start:  docker compose --env-file .env up -d      (from the twin-graph folder)
+# Browser: http://127.0.0.1:7474  (bound to this machine only)
+services:
+  neo4j:
+    image: neo4j:2026.10.1-community
+    container_name: notline-twin-neo4j
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
+    environment:
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:?set NEO4J_PASSWORD in twin-graph/.env}"
+      NEO4J_server_memory_heap_max__size: "1G"
+      NEO4J_server_memory_pagecache_size: "512M"
+    volumes:
+      - neo4j-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7474 >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  neo4j-data:

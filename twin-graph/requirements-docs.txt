@@ -1,0 +1,2 @@
+# Only for building the user guide PDF (docs/build_guide.py).
+reportlab==5.1.0

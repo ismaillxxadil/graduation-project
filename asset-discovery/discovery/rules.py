@@ -54,6 +54,22 @@ def connection_rule(data: dict) -> dict:
     }
 
 
+def _number(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def connection_volume(data: dict) -> dict:
+    """Edge weights from paper Eq. 2: volume and duration, kept as Zeek reported them."""
+    duration = _number(data.get("duration_seconds"))
+    return {
+        "orig_bytes": _number(data.get("orig_bytes")),
+        "resp_bytes": _number(data.get("resp_bytes")),
+        "orig_pkts": _number(data.get("orig_pkts")),
+        "resp_pkts": _number(data.get("resp_pkts")),
+        "duration_us": None if duration is None else int(round(duration * 1_000_000)),
+    }
+
+
 def dhcp_rule(data: dict) -> dict:
     """Keep requested and assigned addresses as separate claims."""
     assigned = data.get("assigned_ip")
@@ -63,6 +79,7 @@ def dhcp_rule(data: dict) -> dict:
         "assigned_ip": assigned,
         "requested_ip": requested,
         "hostname": data.get("hostname") or data.get("client_fqdn"),
+        "lease_seconds": data.get("lease_seconds"),
         "assigned": bool(assigned),
         "scope": scope_for(assigned or requested),
     }

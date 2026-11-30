@@ -29,7 +29,9 @@ retained with an explicit `failed` disposition.
   and attribution (`server_fingerprint`, `application_server_observation`, or
   `client_observation`).
 - `interactions` retain one row per source event, including target-only
-  connections. `communication_id` groups only strongly correlated cross-probe
+  connections, with the edge weights `orig_bytes`, `resp_bytes`, `orig_pkts`,
+  `resp_pkts`, and `duration_us` copied from Zeek (null when Zeek omits them;
+  schema v4 backfills older databases from stored events). `communication_id` groups only strongly correlated cross-probe
   sightings; the source event and evidence remain separate.
 - `evidence`, `events`, and `changes` preserve the source link and provenance.
 - `changes` also exposes `processed_at_us` and an `entity_version`. The complete
@@ -37,9 +39,13 @@ retained with an explicit `failed` disposition.
   decoded `payload` as well.
 
 Confirmed DHCP assignments can merge a provisional IP asset into a MAC-backed
-asset only when the scope and observation times are compatible and the older
-asset has no prior service, software, or interaction state. Ambiguous reuse is
-kept separate and recorded as an identity conflict.
+asset when the scope and observation times are compatible. If the IP asset
+already has service, software, or interaction state from before the ACK (for
+example Module 5 started on a running network), it is merged only when it was
+still active within one hour of the ACK and no other MAC has been linked to
+that IP. Ambiguous reuse is kept separate and recorded as an identity conflict.
+Whatever the merge outcome, traffic observed at or after an ACK is attributed
+to the MAC asset that holds the assignment, so a split never grows.
 
 All state writes for a batch and the cursor update are committed together.
 The deterministic source-event and semantic keys make a replay harmless for
@@ -53,7 +59,11 @@ Lifecycle is separate from identity and address association. An explicit
 or software observation time for each asset. The default thresholds are one
 hour without activity for `active -> dormant` and 24 hours for
 `dormant -> expired`; both are configurable. An asset with only DHCP evidence
-starts dormant because a lease is not proof that the device is online. A
+starts dormant because a lease is not proof that the device is online. DHCP
+never makes an asset active, but the newest DHCP message (or an unexpired lease
+from `lease_seconds`) keeps a quiet asset dormant instead of expired. The CLI
+runs maintenance after every processing run (`--no-maintain` skips it) and
+`--follow SECONDS` repeats process, maintain and snapshot. A
 target-only connection has no destination asset and therefore cannot make a
 destination active. Maintenance never deletes evidence or moves historical
 `first_seen_us`/`last_seen_us` values, and a late observation is evaluated by

@@ -81,11 +81,38 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(service["app_frameworks"], ["Express"])
         self.assertNotIn("conflicting_software", [f["kind"] for f in model.flags])
 
+    def test_headers_a_proxy_passes_along_stay_on_their_real_host(self):
+        s, ids = small_lab()
+        app = s.asset("ip:10.10.25.30", ip="10.10.25.30", state="responder_observed")
+        s.flow(ids["web"], app, "10.10.20.20", "10.10.25.30", 3000)
+        s.software(ids["web"], "10.10.20.20", 80, "nginx", None)
+        s.software(ids["web"], "10.10.20.20", 80, "Express", None, role="application_server")
+        s.software(app, "10.10.25.30", 3000, "Express", None, role="application_server")
+        s.software(ids["pc"], "10.10.10.127", None, "Wget", None, role="client")
+        s.software(ids["web"], "10.10.20.20", None, "Wget", None, role="client")
+        model = build(s.doc())
+        web_service = next(r for r in model.node_list("Service") if r["port"] == 80)
+        self.assertEqual((web_service["product"], web_service["app_frameworks"]), ("nginx", []))
+        self.assertEqual(sorted((c["asset_id"], c["name"]) for c in model.node_list("Software")),
+                         sorted([(ids["web"], "nginx"), (app, "Express"), (ids["pc"], "Wget")]))
+        relayed = sorted((f["asset_id"], f["name"], f["from_asset_id"]) for f in model.flags
+                         if f["kind"] == "relayed_software")
+        self.assertEqual(relayed, sorted([(ids["web"], "Express", app), (ids["web"], "Wget", ids["pc"])]))
+
     def test_framework_alone_names_the_product(self):
         s, ids = small_lab()
         s.software(ids["web"], "10.10.20.20", 80, "Express", None, role="application_server")
         [service] = build(s.doc()).node_list("Service")
         self.assertEqual((service["product"], service["version"]), ("Express", None))
+
+    def test_same_raw_software_without_parsed_version_is_not_a_conflict(self):
+        s, ids = small_lab()
+        s.software(ids["web"], "10.10.20.20", 80, "nginx", None)
+        s.software(ids["web"], "10.10.20.20", 80, "nginx", {"major": 1, "minor": 30, "minor2": 7})
+        model = build(s.doc())
+        [service] = model.node_list("Service")
+        self.assertEqual((service["product"], service["version"]), ("nginx", "1.30.7"))
+        self.assertNotIn("conflicting_software", [f["kind"] for f in model.flags])
 
     def test_conflicting_software_is_flagged_not_picked(self):
         s, ids = small_lab()
@@ -124,12 +151,13 @@ class BuilderTests(unittest.TestCase):
 
 
 class WeightTests(unittest.TestCase):
-    def test_flows_per_hour_uses_capture_window_with_one_hour_floor(self):
+    def test_flows_per_hour_uses_edge_window_with_one_hour_floor(self):
         rows = [{"interaction_id": f"i{n}", "communication_id": f"c{n}", "observed_at_us": T0,
                  "orig_bytes": None, "resp_bytes": None} for n in range(4)]
-        self.assertEqual(edge_weights(rows, 0)["flows_per_hour"], 4.0)
-        self.assertEqual(edge_weights(rows, 2 * HOUR)["flows_per_hour"], 2.0)
-        self.assertIsNone(edge_weights(rows, 0)["bytes_total"])
+        self.assertEqual(edge_weights(rows)["flows_per_hour"], 4.0)
+        rows[-1]["observed_at_us"] = T0 + 2 * HOUR
+        self.assertEqual(edge_weights(rows)["flows_per_hour"], 2.0)
+        self.assertIsNone(edge_weights(rows)["bytes_total"])
 
     def test_version_text(self):
         self.assertEqual(version_text({"major": 9, "minor": 9, "addl": "p1"}), "9.9-p1")

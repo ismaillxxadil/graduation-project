@@ -1,0 +1,8 @@
+{"ts":1796442058.582068,"host":"10.10.20.20","port_num":80,"port_proto":"tcp","service":["HTTP"]}
+{"ts":1796442058.583453,"host":"10.10.25.30","port_num":3000,"port_proto":"tcp","service":["HTTP"]}
+{"ts":1796442058.586009,"host":"10.10.30.10","port_num":5432,"port_proto":"tcp","service":["POSTGRESQL"]}
+{"ts":1796442058.715397,"host":"10.10.35.40","port_num":445,"port_proto":"tcp","service":["GSSAPI"]}
+{"ts":1796442058.716407,"host":"10.10.35.40","port_num":445,"port_proto":"tcp","service":["NTLM"]}
+{"ts":1796442058.716407,"host":"10.10.35.40","port_num":445,"port_proto":"tcp","service":["SMB"]}
+{"ts":1796442058.722985,"host":"10.10.35.40","port_num":445,"port_proto":"tcp","service":["DCE_RPC"]}
+{"ts":1796442063.670374,"host":"10.10.35.10","port_num":22,"port_proto":"tcp","service":[""]}

@@ -26,13 +26,19 @@ The same snapshot always gives the same graph. The rules:
 - **COMMUNICATES_WITH** is one directed edge per (source asset, target asset, target port,
   transport), built from answered interactions only. Sightings that share a `communication_id`
   are one flow, and only the sighting with the most bytes counts. The weights are W(e):
-  `protocol`, `flows`, `flows_per_hour` (flows divided by the capture window, at least one hour),
+  `protocol`, `flows`, `flows_per_hour` (flows divided by the edge's own first-to-last-seen window, at least one hour),
   `latency_us` (always null, because Zeek gives no RTT), `bytes_*`, `pkts_*`, `avg_duration_us`,
   first/last seen, probes and `evidence_ids`.
 - **ATTEMPTED** goes from an asset to an `Endpoint`. It is used for connections that got no
   answer and whose target IP is usable. It is never part of the simulation graph.
 - **Services** carry `product`/`version` only when exactly one server software claim proves
   them. Otherwise they are null. Conflicting claims raise a `conflicting_software` flag.
+- **Relayed software** is left out. A reverse proxy passes the client's User-Agent to the
+  backend and the backend's X-Powered-By back to the client, so Zeek sees those headers on the
+  proxy too. A client claim also held by an asset that talks to this one, or an
+  application-server claim also held by an asset this one talks to, is not this asset's
+  software. It gets no node and raises a `relayed_software` flag naming the real host
+  (`from_asset_id`). Server banners are kept: proxies replace them.
 - **Zones** come from `config/zones.json`, using proven IPs only (`IN_ZONE`).
 - **MAY_BE_SAME** (`inferred=true`) links a MAC device that only *requested* an IP to the device
   seen using that IP. It is shown, never merged, and left out of the simulation graph.

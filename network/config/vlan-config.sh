@@ -41,7 +41,7 @@ for node in pc1 pc2 iot1 iot2; do
         killall udhcpc 2>/dev/null || true
         ip addr flush dev eth1
         ip route flush dev eth1
-        udhcpc -q -t 3 -T 5 -i eth1 >/var/log/udhcpc.log 2>&1 &
+        udhcpc -q -t 3 -T 5 -x hostname:$(hostname) -i eth1 >/var/log/udhcpc.log 2>&1 &
     '
 done
 

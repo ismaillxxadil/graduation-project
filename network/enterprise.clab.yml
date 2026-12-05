@@ -25,10 +25,11 @@ topology:
 
     probe1:
       kind: linux
-      image: zeek/zeek:7.0.5
+      image: zeek/zeek:9.0.2
       binds:
         - ./probe-logs:/opt/zeek/logs
         - ./config/start-zeek.sh:/start-zeek.sh:ro
+        - ./config/lab.zeek:/lab.zeek:ro
       exec:
         - ip link set eth1 up
         # archives the previous run's logs, then starts Zeek (see config/start-zeek.sh)
@@ -36,10 +37,11 @@ topology:
 
     probe2:
       kind: linux
-      image: zeek/zeek:7.0.5
+      image: zeek/zeek:9.0.2
       binds:
         - ./probe2-logs:/opt/zeek/logs
         - ./config/start-zeek.sh:/start-zeek.sh:ro
+        - ./config/lab.zeek:/lab.zeek:ro
       exec:
         - ip link set eth1 up
         # archives the previous run's logs, then starts Zeek (see config/start-zeek.sh)
@@ -57,9 +59,13 @@ topology:
         - ip link set eth3 up
         - sh -c 'nohup sh -c "exec dnsmasq
           --no-daemon -i eth1 -i eth2 -i eth3
-          --address=/frontend.enterprise.local/10.10.20.20
-          --address=/app.enterprise.local/10.10.25.30
-          --address=/db.enterprise.local/10.10.30.10
+          --no-resolv --no-hosts --domain=enterprise.local --local=/enterprise.local/
+          --host-record=dhcp1,dhcp1.enterprise.local,10.10.10.2
+          --host-record=srv1,srv1.enterprise.local,10.10.35.10
+          --host-record=files1,files1.enterprise.local,10.10.35.40
+          --host-record=web1,web1.enterprise.local,frontend.enterprise.local,10.10.20.20
+          --host-record=app1,app1.enterprise.local,app.enterprise.local,10.10.25.30
+          --host-record=db1,db1.enterprise.local,db.enterprise.local,10.10.30.10
           --dhcp-range=interface:eth1,10.10.20.100,10.10.20.150,255.255.255.0,24h
           --dhcp-range=interface:eth2,10.10.10.100,10.10.10.150,255.255.255.0,24h
           --dhcp-range=interface:eth3,10.10.40.100,10.10.40.150,255.255.255.0,12h
@@ -74,7 +80,7 @@ topology:
       exec:
         - ip link set eth1 up
         - ip route del default dev eth0
-        - sh -c 'udhcpc -q -t 3 -T 5 -i eth1 >/var/log/udhcpc.log 2>&1 &'
+        - sh -c 'udhcpc -q -t 3 -T 5 -x hostname:$(hostname) -i eth1 >/var/log/udhcpc.log 2>&1 &'
 
     iot2:
       kind: linux
@@ -82,7 +88,7 @@ topology:
       exec:
         - ip link set eth1 up
         - ip route del default dev eth0
-        - sh -c 'udhcpc -q -t 3 -T 5 -i eth1 >/var/log/udhcpc.log 2>&1 &'
+        - sh -c 'udhcpc -q -t 3 -T 5 -x hostname:$(hostname) -i eth1 >/var/log/udhcpc.log 2>&1 &'
 
     pc1:
       kind: linux
@@ -90,7 +96,7 @@ topology:
       exec:
         - ip link set eth1 up
         - ip route del default dev eth0
-        - sh -c 'udhcpc -i eth1 >/var/log/udhcpc.log 2>&1 &'
+        - sh -c 'udhcpc -x hostname:$(hostname) -i eth1 >/var/log/udhcpc.log 2>&1 &'
         - sh -c 'printf "nameserver 10.10.10.2\n" > /etc/resolv.conf'
 
     pc2:
@@ -99,7 +105,7 @@ topology:
       exec:
         - ip link set eth1 up
         - ip route del default dev eth0
-        - sh -c 'udhcpc -i eth1 >/var/log/udhcpc.log 2>&1 &'
+        - sh -c 'udhcpc -x hostname:$(hostname) -i eth1 >/var/log/udhcpc.log 2>&1 &'
         - sh -c 'printf "nameserver 10.10.10.2\n" > /etc/resolv.conf'
 
     srv1:

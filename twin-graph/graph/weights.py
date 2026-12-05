@@ -26,11 +26,11 @@ def representatives(sightings: list[dict]) -> list[dict]:
     return [groups[key] for key in sorted(groups)]
 
 
-def edge_weights(sightings: list[dict], capture_span_us: int) -> dict:
+def edge_weights(sightings: list[dict]) -> dict:
     """Aggregate the sightings of one directed edge into its weight vector.
 
-    ``flows_per_hour`` divides by the whole capture window (at least one hour), so
-    edges seen in the same capture are comparable. Latency stays null: Zeek's
+    ``flows_per_hour`` divides by the edge's own active window (first to last seen,
+    at least one hour), so old captures do not dilute a link's rate. Latency stays null: Zeek's
     connection log carries no round-trip time, and the twin never invents one.
     """
     flows = representatives(sightings)
@@ -38,7 +38,9 @@ def edge_weights(sightings: list[dict], capture_span_us: int) -> dict:
     durations = [row["duration_us"] for row in flows if row.get("duration_us") is not None]
     orig = _total([row.get("orig_bytes") for row in flows])
     resp = _total([row.get("resp_bytes") for row in flows])
-    hours = max(capture_span_us, HOUR_US) / HOUR_US
+    first = min(row["observed_at_us"] for row in sightings)
+    last = max(row["observed_at_us"] for row in sightings)
+    hours = max(last - first, HOUR_US) / HOUR_US
     return {
         "protocol": ",".join(protocols) or None,
         "flows": len(flows),
@@ -51,6 +53,6 @@ def edge_weights(sightings: list[dict], capture_span_us: int) -> dict:
         "pkts_orig": _total([row.get("orig_pkts") for row in flows]),
         "pkts_resp": _total([row.get("resp_pkts") for row in flows]),
         "avg_duration_us": round(sum(durations) / len(durations)) if durations else None,
-        "first_seen_us": min(row["observed_at_us"] for row in sightings),
-        "last_seen_us": max(row["observed_at_us"] for row in sightings),
+        "first_seen_us": first,
+        "last_seen_us": last,
     }

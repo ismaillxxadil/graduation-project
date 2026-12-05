@@ -37,12 +37,12 @@ machine.
 | --- | --- |
 | `enterprise.clab.yml` | Containerlab topology |
 | `config/vlan-config.sh` | Applies OVS access-port VLAN tags |
+| `config/start-zeek.sh`, `config/lab.zeek` | Probe start script and what Zeek logs |
 | `r1/` | FRRouting configuration |
 | `node/` | Legacy Alpine 3.16 image for dhcp1, pc1, srv1, files1 |
 | `web1/` | Nginx image and static HTML |
 | `app1/` | Node.js/Express API image (pinned by `package-lock.json`) |
 | `inventory.py` | Ground-truth software inventory of the running lab (Module 7 `--inventory`) |
-| `VULNERABLE-SERVICES.md` | Pinned versions, CVE ground truth, attack paths |
 | `commands.txt` | Previously used lab commands |
 | `propmt.txt` | Project context and working requirements |
 
@@ -199,14 +199,14 @@ docker build -t enterprise-app:2.0 ./app1    # Node.js 18.18.2 + Express 4.17.1 
 
 All packages are installed at build time, so deploying the lab needs no internet access.
 The server software is **deliberately outdated and pinned** to exact versions, so the lab has a
-known CVE ground truth. See `VULNERABLE-SERVICES.md` for every version, its CVEs and the attack paths.
+known CVE ground truth (versions in `context.md` and `TOPOLOGY.md`).
 `python3 inventory.py > inventory.json` reads the real installed versions from the running lab
 (the input for Module 7's `--inventory`).
 
 The other images are pulled by Containerlab/Docker:
 
 - `quay.io/frrouting/frr:10.7.1`
-- `zeek/zeek:7.0.5`
+- `zeek/zeek:9.0.2` (Zeek LTS; probes load `config/lab.zeek`)
 - `alpine:3.21.3` (pc2, iot1, iot2: up-to-date clients)
 - `postgres:15.4-alpine` (db1: an outdated PostgreSQL minor release)
 

@@ -1,0 +1,7 @@
+{"ts":1796442058.582068,"host":"10.10.10.136","software_type":"HTTP::BROWSER","name":"Wget","unparsed_version":"Wget"}
+{"ts":1796442058.583453,"host":"10.10.20.20","software_type":"HTTP::BROWSER","name":"Wget","unparsed_version":"Wget"}
+{"ts":1796442058.644363,"host":"10.10.30.10","host_p":5432,"software_type":"PostgreSQL::SERVER","name":"PostgreSQL","version.major":15,"version.minor":4,"unparsed_version":"PostgreSQL/15.4"}
+{"ts":1796442058.651496,"host":"10.10.25.30","host_p":3000,"software_type":"HTTP::APPSERVER","name":"Express","unparsed_version":"Express"}
+{"ts":1796442058.651784,"host":"10.10.20.20","host_p":80,"software_type":"HTTP::SERVER","name":"nginx","version.major":1,"version.minor":20,"version.minor2":0,"unparsed_version":"nginx/1.20.0"}
+{"ts":1796442058.651784,"host":"10.10.20.20","host_p":80,"software_type":"HTTP::APPSERVER","name":"Express","unparsed_version":"Express"}
+{"ts":1796442058.669471,"host":"10.10.35.10","host_p":22,"software_type":"SSH::SERVER","name":"OpenSSH","version.major":9,"version.minor":0,"unparsed_version":"OpenSSH_9.0"}

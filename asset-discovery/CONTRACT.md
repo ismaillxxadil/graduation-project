@@ -9,20 +9,39 @@ The reader opens `observations` using SQLite `mode=ro`, requires the documented
 columns, and selects rows with `sequence > cursor ORDER BY sequence`. The
 Module 4 database and its WAL files are never written by Module 5.
 
-Supported event types are `network_connection`, `dhcp_observation`, and
-`software_observation`. Every accepted source row is copied to `events`,
-including its normalized data, quality flags, and provenance. Unsupported rows
-are retained with an explicit `unsupported` disposition; malformed JSON is
-retained with an explicit `failed` disposition.
+Supported event types:
+
+| Event type | What Module 5 takes from it |
+|---|---|
+| `network_connection` | endpoints, services, interactions and edge weights |
+| `dhcp_observation` | MAC identity, assigned/requested addresses, the hostname the client sends |
+| `software_observation` | software claims (server, application server, client) |
+| `service_observation` | a service Zeek confirmed by protocol analysis (known_services) |
+| `protocol_observation` | hostnames only: DNS `A`/`AAAA` answers and NTLM client/server names; other protocols are processed with no state change |
+
+Every accepted source row is copied to `events`, including its normalized data,
+quality flags, and provenance. Unsupported rows are retained with an explicit
+`unsupported` disposition; malformed JSON is retained with an explicit `failed`
+disposition.
 
 ## State
 
 - `assets` uses a deterministic `mac:<address>` key when DHCP supplies a MAC;
-  otherwise it uses `ip:<address>` and marks the identity `provisional`.
+  otherwise it uses `ip:<address>` and marks the identity `provisional`. The
+  scope is `internal` (private address space), `external`, or `unscoped`; no
+  network range is built in.
 - `addresses` records `assigned`, `requested`, `source_observed`,
   `responder_observed`, or `software_observed` explicitly. A requested address
   is never treated as an assignment.
-- `services` requires responder or successful-connection evidence; software
+- `names` keeps every hostname seen for an IP, with `self_declared` true when the
+  host named itself (DHCP hostname, NTLM) and false for a DNS answer. Names are
+  lower-cased and never create assets. `addresses.hostname` is the best one: a
+  self-declared name first, then the newest; a name learned before its address
+  appears is applied when the address appears.
+- `services` requires responder or successful-connection evidence, or a
+  known_services confirmation. `state` only gets stronger
+  (`response_observed` < `protocol_observed` < `confirmed`) and `protocol`
+  accumulates every protocol seen on the port (comma-separated, sorted); software
   observations attach to one compatible existing service and otherwise remain
   software claims. A port by itself never creates a service.
 - `software_claims` preserves name, raw version, structured version, Zeek role,
@@ -30,8 +49,8 @@ retained with an explicit `failed` disposition.
   `client_observation`).
 - `interactions` retain one row per source event, including target-only
   connections, with the edge weights `orig_bytes`, `resp_bytes`, `orig_pkts`,
-  `resp_pkts`, and `duration_us` copied from Zeek (null when Zeek omits them;
-  schema v4 backfills older databases from stored events). `communication_id` groups only strongly correlated cross-probe
+  `resp_pkts`, and `duration_us` copied from Zeek (null when Zeek omits them).
+  `communication_id` groups only strongly correlated cross-probe
   sightings; the source event and evidence remain separate.
 - `evidence`, `events`, and `changes` preserve the source link and provenance.
 - `changes` also exposes `processed_at_us` and an `entity_version`. The complete
@@ -46,6 +65,9 @@ still active within one hour of the ACK and no other MAC has been linked to
 that IP. Ambiguous reuse is kept separate and recorded as an identity conflict.
 Whatever the merge outcome, traffic observed at or after an ACK is attributed
 to the MAC asset that holds the assignment, so a split never grows.
+
+The state is schema v5. It is derived from Module 4 alone, so an older state
+database is refused, not migrated: move it aside and Module 5 rebuilds it.
 
 All state writes for a batch and the cursor update are committed together.
 The deterministic source-event and semantic keys make a replay harmless for

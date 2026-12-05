@@ -91,6 +91,34 @@ def _sorted_unique(values) -> list:
     return sorted({value for value in values if value is not None})
 
 
+def relayed_claims(snapshot: dict) -> dict[str, str]:
+    """claim_id -> asset it really belongs to, for software a proxy only passed along.
+
+    A reverse proxy forwards the client's User-Agent to the backend and the backend's
+    X-Powered-By back to the client, so Zeek also sees those headers on the proxy. A claim is
+    relayed when the asset across one answered hop holds the same software: a client claim
+    also held by an asset that talks to this one, an application-server claim also held by an
+    asset this one talks to. Server banners are left alone: proxies replace them.
+    """
+    holders: dict[tuple, set[str]] = defaultdict(set)
+    for claim in snapshot.get("software", []):
+        holders[(claim["role"], claim["name"], claim.get("unparsed_version"))].add(claim["asset_id"])
+    peers = {"client": defaultdict(set), "application_server": defaultdict(set)}
+    for row in snapshot.get("interactions", []):
+        src, dst = row.get("source_asset_id"), row.get("target_asset_id")
+        if row["outcome"] == "response_observed" and src and dst:
+            peers["client"][dst].add(src)
+            peers["application_server"][src].add(dst)
+    relayed = {}
+    for claim in snapshot.get("software", []):
+        role, aid = claim["role"], claim["asset_id"]
+        if role in peers:
+            origin = peers[role][aid] & holders[(role, claim["name"], claim.get("unparsed_version"))]
+            if origin - {aid}:
+                relayed[claim["claim_id"]] = min(origin - {aid})
+    return relayed
+
+
 def build(snapshot: dict, zones: Zones | None = None, include_expired: bool = False) -> GraphModel:
     zones = zones or Zones.load()
     events = {row["event_id"]: row for row in snapshot.get("events", [])}
@@ -98,7 +126,6 @@ def build(snapshot: dict, zones: Zones | None = None, include_expired: bool = Fa
     times = [row["observed_at_us"] for eid, row in events.items() if eid in source_events]
     capture_start = min(times) if times else None
     capture_end = max(times) if times else None
-    capture_span = (capture_end - capture_start) if times else 0
 
     # Entity -> Module 4 event ids, from the change log (every fact points to its source).
     merged_into: dict[str, str] = {}
@@ -161,7 +188,12 @@ def build(snapshot: dict, zones: Zones | None = None, include_expired: bool = Fa
     # ---- software ----
     software_rows = []
     server_claims: dict[tuple[str, int], list[dict]] = defaultdict(list)
+    relayed = relayed_claims(snapshot)
     for row in snapshot.get("software", []):
+        if row["claim_id"] in relayed:
+            flags.append({"kind": "relayed_software", "claim_id": row["claim_id"], "asset_id": row["asset_id"],
+                          "name": row["name"], "from_asset_id": relayed[row["claim_id"]]})
+            continue
         version = version_text(row.get("version"))
         software_rows.append({
             "claim_id": row["claim_id"], "asset_id": row["asset_id"], "ip": row["ip"], "port": row["port"],
@@ -183,14 +215,18 @@ def build(snapshot: dict, zones: Zones | None = None, include_expired: bool = Fa
         # Two layers: the server itself (Zeek HTTP::SERVER, e.g. nginx) and the app framework
         # behind it (HTTP::APPSERVER from X-Powered-By, e.g. Express). Both can be true at once.
         # product/version come from the server layer; a framework is used only when no server
-        # claim exists. Only two different claims on the same layer are a conflict.
+        # claim exists. Only two different claims on the same layer are a conflict. Claims are
+        # compared by the raw text Zeek saw, so an older parse with no structured version is
+        # the same software, not a conflict.
         frameworks = sorted({claim["name"] for claim in claims if claim["role"] == "application_server"
                              and claim["name"]})
         product = version = None
         for layer in ("server", "application_server"):
-            identities = {(c["name"], c["version"]) for c in claims if c["role"] == layer}
+            layer_claims = [c for c in claims if c["role"] == layer]
+            identities = {(c["name"], c["raw_version"]) for c in layer_claims}
             if len(identities) == 1:
-                product, version = next(iter(identities))
+                best = max(layer_claims, key=lambda c: c["version"] is not None)
+                product, version = best["name"], best["version"]
                 break
             if len(identities) > 1:
                 flags.append({"kind": "conflicting_software", "service_id": row["service_id"], "layer": layer,
@@ -231,7 +267,7 @@ def build(snapshot: dict, zones: Zones | None = None, include_expired: bool = Fa
             attempts[(src, row["target_ip"], row.get("target_port"), row["transport"])].append(row)
 
     for (src, dst, port, transport), rows in sorted(talks.items(), key=lambda item: tuple(map(str, item[0]))):
-        weights = edge_weights(rows, capture_span)
+        weights = edge_weights(rows)
         edges.append(Edge("COMMUNICATES_WITH", stable_id("COMMUNICATES_WITH", src, dst, port, transport), src, dst, {
             **weights, "port": port, "transport": transport,
             "service_id": service_by_endpoint.get((dst, port, transport)),

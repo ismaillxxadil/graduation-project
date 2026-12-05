@@ -219,6 +219,37 @@ class NormalizeSoftware(unittest.TestCase):
         self.assertIn("version", json.loads(row["error_details_json"]))
 
 
+KNOWN_SERVICE = (b'{"ts":1796442063.670374,"host":"10.10.35.10","port_num":22,"port_proto":"tcp",'
+                 b'"service":["SSH",""]}')
+POSTGRES = (b'{"ts":1796442058.586009,"uid":"C99XOG3YYmbyvxInMb","id.orig_h":"10.10.25.30","id.orig_p":55278,'
+            b'"id.resp_h":"10.10.30.10","id.resp_p":5432,"user":"appuser","database":"enterprise_db",'
+            b'"frontend":"startup","backend":"auth_ok","success":true,"duration":0.25}')
+
+
+class NormalizeOtherLogs(unittest.TestCase):
+    def test_known_service_drops_empty_names(self):
+        kind, row = run(KNOWN_SERVICE, "known_services")
+        self.assertEqual((kind, row["event_type"], row["dst_ip"]), ("observation", "service_observation", "10.10.35.10"))
+        self.assertEqual(json.loads(row["data_json"]),
+                         {"host_ip": "10.10.35.10", "port": 22, "transport": "tcp", "services": ["SSH"]})
+
+    def test_protocol_log_keeps_the_flow_and_zeek_fields(self):
+        kind, row = run(POSTGRES, "postgresql")
+        data = json.loads(row["data_json"])
+        self.assertEqual((kind, row["event_type"], row["zeek_uid"]),
+                         ("observation", "protocol_observation", "C99XOG3YYmbyvxInMb"))
+        self.assertEqual((data["protocol"], data["src_ip"], data["dst_port"]), ("postgresql", "10.10.25.30", 5432))
+        self.assertEqual(data["fields"]["database"], "enterprise_db")
+        self.assertEqual(data["fields"]["duration"], 0.25)
+        self.assertNotIn("id.orig_h", data["fields"])
+
+    def test_protocol_log_without_uid_is_rejected(self):
+        rec = json.loads(POSTGRES)
+        rec.pop("uid")
+        kind, row = run(json.dumps(rec).encode(), "postgresql")
+        self.assertEqual((kind, row["error_code"]), ("rejection", "missing_field"))
+
+
 class Identity(unittest.TestCase):
     def test_stable_and_probe_specific(self):
         sha = raw_sha256(HTTP)
@@ -230,7 +261,7 @@ class Identity(unittest.TestCase):
         self.assertEqual(a["event_id"], b["event_id"])
 
     def test_unknown_log_type_rejected(self):
-        kind, row = run(HTTP, log_type="http")
+        kind, row = run(HTTP, log_type="weird")
         self.assertEqual((kind, row["error_code"]), ("rejection", "unknown_log_type"))
 
 

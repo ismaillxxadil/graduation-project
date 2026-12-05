@@ -28,7 +28,7 @@ isolated: IoT clients receive DHCP addresses but no default gateway.
 
 ## Nodes and addresses
 
-The server versions are pinned and deliberately outdated: see `VULNERABLE-SERVICES.md`.
+The server versions are pinned and deliberately outdated (table below). `inventory.py` reads them from the running lab.
 
 | Node | Image/service | Interface/address | Purpose |
 | --- | --- | --- | --- |
@@ -43,8 +43,8 @@ The server versions are pinned and deliberately outdated: see `VULNERABLE-SERVIC
 | `dhcp1` | `enterprise-node:2.0` + dnsmasq 2.86 | 10.10.10.2, 10.10.20.2, 10.10.40.2 | DHCP and DNS |
 | `iot1` | `alpine:3.21.3` | DHCP on VLAN 40 | Quiet IoT endpoint |
 | `iot2` | `alpine:3.21.3` | DHCP on VLAN 40 | Quiet IoT endpoint |
-| `probe1` | `zeek/zeek:7.0.5` | Passive `eth1` on SW2 mirror | Server-side monitoring |
-| `probe2` | `zeek/zeek:7.0.5` | Passive `eth1` on SW1 mirror | User-side monitoring |
+| `probe1` | `zeek/zeek:9.0.2` | Passive `eth1` on SW2 mirror | Server-side monitoring |
+| `probe2` | `zeek/zeek:9.0.2` | Passive `eth1` on SW1 mirror | User-side monitoring |
 
 ## VLANs and OVS ports
 
@@ -68,13 +68,18 @@ an access VLAN tag.
 - VLAN 20: `10.10.20.100-10.10.20.150`, gateway `10.10.20.1`
 - VLAN 40: `10.10.40.100-10.10.40.150`, no gateway
 
-Internal DNS records:
+Internal DNS records (each name also answers as `<name>.enterprise.local`):
 
 ```text
-frontend.enterprise.local -> 10.10.20.20
-app.enterprise.local      -> 10.10.25.30
-db.enterprise.local       -> 10.10.30.10
+web1, frontend.enterprise.local -> 10.10.20.20
+app1, app.enterprise.local      -> 10.10.25.30
+db1,  db.enterprise.local       -> 10.10.30.10
+srv1 -> 10.10.35.10   files1 -> 10.10.35.40   dhcp1 -> 10.10.10.2
+pc1, pc2, iot1, iot2            -> their DHCP lease (udhcpc sends -x hostname)
 ```
+
+dnsmasq runs with `--no-resolv --no-hosts`: it answers only lab names and never
+forwards to Docker's resolver, so no name resolves to a management address.
 
 PC1 and PC2 explicitly use `10.10.10.2` because Docker initially supplies
 `127.0.0.11` in `/etc/resolv.conf`.

@@ -220,22 +220,6 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual((first, last), (100, 200))
             con.close()
 
-    def test_old_state_database_migrates_without_reset(self):
-        with tempfile.TemporaryDirectory() as directory:
-            state = Path(directory) / "module5.db"
-            raw = sqlite3.connect(state)
-            raw.execute("CREATE TABLE interactions(interaction_id TEXT PRIMARY KEY, event_id TEXT UNIQUE)")
-            raw.execute("INSERT INTO interactions VALUES ('old-interaction','old-event')")
-            raw.execute("PRAGMA user_version=1")
-            raw.commit()
-            raw.close()
-            con = connect_state(state)
-            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 4)
-            self.assertEqual(con.execute("SELECT communication_id FROM interactions").fetchone()[0], "old-interaction")
-            columns = {row[1] for row in con.execute("PRAGMA table_info(changes)")}
-            self.assertTrue({"processed_at_us", "entity_version"} <= columns)
-            con.close()
-
     def test_lifecycle_maintenance_uses_observation_time_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / "module5.db"

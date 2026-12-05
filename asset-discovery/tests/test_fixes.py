@@ -172,19 +172,13 @@ class FixTests(unittest.TestCase):
                           rows[0]["resp_pkts"], rows[0]["duration_us"]), (93, 431, 5, 4, 250_000))
         self.assertEqual((rows[1]["orig_bytes"], rows[1]["duration_us"]), (None, None))
 
-    def test_v3_database_is_backfilled_with_volume(self):
-        self.m4.flow(T0)
-        run(str(self.m4.path), self.state)
+    def test_older_schema_is_refused_not_mixed(self):
         raw = sqlite3.connect(self.state)
-        raw.execute("UPDATE interactions SET orig_bytes=NULL,resp_bytes=NULL,orig_pkts=NULL,"
-                    "resp_pkts=NULL,duration_us=NULL")
-        raw.execute("PRAGMA user_version=3")
+        raw.execute("PRAGMA user_version=4")
         raw.commit()
         raw.close()
-        connect_state(self.state).close()   # migration runs here
-        row = snapshot(self.state)["interactions"][0]
-        self.assertEqual((row["resp_bytes"], row["duration_us"]), (431, 250_000))
-
+        with self.assertRaisesRegex(ValueError, "move the file aside"):
+            connect_state(self.state)
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,6 @@
+{
+  "_comment": "Overrides only. CPE names are resolved from the NVD CPE dictionary (exact product name + rename links). 'use' pins the CPE vendor:product list for a software name; 'add' extends the resolved list where NVD has no rename link.",
+  "nginx": {"add": ["f5:nginx_open_source"]},
+  "apache": {"use": ["apache:http_server"]},
+  "microsoft_iis": {"use": ["microsoft:internet_information_services"]}
+}

@@ -1,5 +1,6 @@
 # Local database state
 db1/data/
+db1/pg15/
 
 # Zeek probe logs
 probe-logs/*

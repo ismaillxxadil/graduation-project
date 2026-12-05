@@ -77,7 +77,7 @@ Open a shell in any container with `docker exec -it <name> sh`. Use `bash` for t
 
 ### r1: router and firewall
 - **Role:** connects all VLANs except VLAN 40. Every packet between VLANs passes through it, and its firewall decides what is allowed.
-- **Image:** `quay.io/frrouting/frr:10.7.1` (FRRouting). At boot it installs `iptables`, turns on IP forwarding and runs `r1/firewall.sh`.
+- **Image:** `enterprise-r1:1.0` (FRRouting 10.7.1 with `iptables` built in, from `r1/`). At boot it turns on IP forwarding and runs `r1/firewall.sh`. The router stays up to date: the vulnerable software is on the servers.
 - **IPs (static, from `r1/frr.conf`):** eth1 10.10.10.1, eth2 10.10.20.1, eth3 10.10.30.1, eth4 10.10.25.1, eth5 10.10.35.1.
 - **Routing:** only directly connected routes. No OSPF or BGP.
 - **Try:**
@@ -129,7 +129,7 @@ Open a shell in any container with `docker exec -it <name> sh`. Use `bash` for t
 
 ### dhcp1: DHCP and DNS server
 - **Role:** gives out IP addresses and answers the `*.enterprise.local` names. It has three legs: VLAN 20 (`eth1`), VLAN 10 (`eth2`) and VLAN 40 (`eth3`).
-- **Image:** `alpine:3.21.3`. It installs and runs `dnsmasq` at boot.
+- **Image:** `enterprise-node:2.0` (Alpine 3.16.9, end-of-life). It runs **dnsmasq 2.86** (`2.86-r4`).
 - **IPs (static):** 10.10.20.2 (eth1), 10.10.10.2 (eth2), 10.10.40.2 (eth3).
 - **Ports:** UDP 67 (DHCP), UDP/TCP 53 (DNS).
 - **Try:**
@@ -140,7 +140,7 @@ Open a shell in any container with `docker exec -it <name> sh`. Use `bash` for t
 
 ### pc1: user workstation
 - **Role:** an employee PC. Use it as the client for most tests.
-- **Image:** `alpine:3.21.3`. At boot it installs `openssh-client` and `samba-client`.
+- **Image:** `enterprise-node:2.0` (Alpine 3.16.9). It has the OpenSSH 9.0p1 client and smbclient 4.15.13 preinstalled.
 - **IP:** DHCP on VLAN 10 (10.10.10.100–150). Its DNS server is set to 10.10.10.2.
 - **Tools:** `wget`, `nslookup`, `nc`, `ping` (BusyBox), plus `ssh` and `smbclient`.
 - **Try:**
@@ -173,7 +173,7 @@ Open a shell in any container with `docker exec -it <name> sh`. Use `bash` for t
 
 ### srv1: SSH server
 - **Role:** an infrastructure or jump server on the management VLAN.
-- **Image:** `alpine:3.21.3`. It installs and runs OpenSSH at boot.
+- **Image:** `enterprise-node:2.0` (Alpine 3.16.9). It runs **OpenSSH 9.0p1** (`9.0_p1-r6`). Banner: `SSH-2.0-OpenSSH_9.0`.
 - **IP:** 10.10.35.10 (static). Gateway: 10.10.35.1.
 - **Ports:** TCP 22.
 - **Credentials:** `labuser` / `labpassword`. Root login is disabled.
@@ -185,12 +185,12 @@ Open a shell in any container with `docker exec -it <name> sh`. Use `bash` for t
 
 ### files1: Windows-style file server (SMB)
 - **Role:** shared company folder on the management VLAN.
-- **Image:** `alpine:3.21.3`. It installs and runs Samba (`smbd`) at boot.
+- **Image:** `enterprise-node:2.0` (Alpine 3.16.9). It runs **Samba 4.15.13** (`smbd`, `4.15.13-r0`).
 - **IP:** 10.10.35.40 (static). Gateway: 10.10.35.1.
 - **Ports:** TCP 445.
 - **Contents:** share `shared` (path `/srv/share`, contains `README.txt`). Guest access, read/write.
 - **Credentials:** none (anonymous guest).
-- **Try (works only after Samba has finished installing; see section 7):**
+- **Try:**
   ```bash
   docker exec pc1 smbclient -N //10.10.35.40/shared -c 'ls'
   docker exec files1 ps          # look for smbd
@@ -198,7 +198,7 @@ Open a shell in any container with `docker exec -it <name> sh`. Use `bash` for t
 
 ### web1: web frontend
 - **Role:** the company website. It serves a static page and forwards `/api/...` requests to app1.
-- **Image:** `enterprise-web:2.0`. It is built locally from `web1/` (nginx on Alpine).
+- **Image:** `enterprise-web:3.0`. It is built locally from `web1/`: upstream **nginx 1.20.0** (`nginx:1.20.0-alpine`, Alpine 3.13). Response header: `Server: nginx/1.20.0`.
 - **IP:** 10.10.20.20 (static). Gateway: 10.10.20.1. DNS name: `frontend.enterprise.local`.
 - **Ports:** TCP 80 only. The firewall also allows 443, but nginx does not listen on 443.
 - **What it does (`web1/nginx.conf`):** `/` serves `index.html` ("Enterprise Web Server - WEB1"). `/api/` is reverse-proxied to `http://10.10.25.30:3000`.
@@ -211,7 +211,7 @@ Open a shell in any container with `docker exec -it <name> sh`. Use `bash` for t
 
 ### app1: application API
 - **Role:** the back-end API. It is called only by web1.
-- **Image:** `enterprise-app:1.0`. It is built locally from `app1/` (Node 22 + Express + `pg`).
+- **Image:** `enterprise-app:2.0`. It is built locally from `app1/`: **Node.js 18.18.2** (end-of-life) + **Express 4.17.1** + `pg` 8.7.1, every package fixed by `package-lock.json`. Response header: `X-Powered-By: Express`.
 - **IP:** 10.10.25.30 (static). Gateway: 10.10.25.1. DNS name: `app.enterprise.local`.
 - **Ports:** TCP 3000.
 - **Endpoints (`app1/server.js`):**
@@ -234,11 +234,11 @@ Open a shell in any container with `docker exec -it <name> sh`. Use `bash` for t
 
 ### db1: database
 - **Role:** PostgreSQL database. It is reachable only from app1.
-- **Image:** `postgres:18.0-alpine3.21`.
+- **Image:** `postgres:15.4-alpine` (**PostgreSQL 15.4**, Alpine 3.18).
 - **IP:** 10.10.30.10 (static). Gateway: 10.10.30.1. DNS name: `db.enterprise.local`.
 - **Ports:** TCP 5432.
 - **Credentials:** `appuser` / `labpassword`, database `enterprise_db`.
-- **Data:** stored on the host in `./db1/data`. It currently has **no tables**. The search endpoint reads the system view `pg_user`.
+- **Data:** stored on the host in `./db1/pg15`. It currently has **no tables**. The search endpoint reads the system view `pg_user`.
 - **Try:**
   ```bash
   docker exec db1 pg_isready -U appuser -d enterprise_db
@@ -347,9 +347,9 @@ Run these from the `network/` folder.
 Observed on the running lab on 2026-11-19:
 
 1. **Wait for `start-lab.sh` to fully finish before testing.** The VLAN tags and mirrors are applied at the end of the script, with sudo. Until then, sw2 acts as one flat network and the probes only see broadcast traffic. On 2026-11-19 this caused iot1/iot2 to lease VLAN 20 addresses. After the script finished, everything was correct. **Always run `bash verify-lab.sh` after starting the lab**: it checks addresses, routes, services, the firewall and probe visibility in about a minute, with no sudo needed.
-2. **Boot is slow and happens in steps.** pc1, files1, srv1, dhcp1 and r1 run `apk add` at startup. pc1 had **no IP for about 14 minutes** while it installed `samba-client`. Its DHCP and DNS setup only run after that. If a node "doesn't work", check whether it is still installing: `docker exec <node> ps | grep apk`.
-3. **files1 installs Samba at boot**, so port 445 stays closed for the first few minutes. Its default route only switches from `eth0` to `10.10.35.1` after the install. Wait, then retry the `smbclient` command.
-4. **Only pc1 has `ssh` and `smbclient`.** pc2, the IoT devices and the servers have only BusyBox tools (`wget`, `nc`, `nslookup`, `ping`).
+2. **Boot is fast since 2026-12-05.** Every package is built into the images (`start-lab.sh` builds them), so no node runs `apk add` at boot. Before, pc1 had no IP for about 14 minutes while it installed `samba-client`.
+3. **The servers run outdated, vulnerable software on purpose** (Alpine 3.16, nginx 1.20.0, Node 18, Express 4.17.1, PostgreSQL 15.4). See `VULNERABLE-SERVICES.md`. Never publish their ports.
+4. **Only pc1 has `ssh` and `smbclient` among the clients** (srv1, files1 and dhcp1 have them too, from the shared image). pc2 and the IoT devices have only BusyBox tools (`wget`, `nc`, `nslookup`, `ping`).
 5. **The probes have no `tcpdump` or `ip`.** Use the Zeek logs, or capture on the host (section 5).
 6. **The firewall allows TCP 443 to web1, but nginx serves only port 80.** There is no HTTPS.
 7. **db1 has no application tables.** `/api/users` is hard-coded. Only `/api/users/search` touches the database, and it is intentionally SQL-injectable.

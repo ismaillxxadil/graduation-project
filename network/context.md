@@ -28,17 +28,19 @@ isolated: IoT clients receive DHCP addresses but no default gateway.
 
 ## Nodes and addresses
 
+The server versions are pinned and deliberately outdated: see `VULNERABLE-SERVICES.md`.
+
 | Node | Image/service | Interface/address | Purpose |
 | --- | --- | --- | --- |
 | `r1` | `quay.io/frrouting/frr:10.7.1` | `eth1`: 10.10.10.1, `eth2`: 10.10.20.1, `eth3`: 10.10.30.1, `eth4`: 10.10.25.1, `eth5`: 10.10.35.1 | Inter-VLAN router |
-| `pc1` | `alpine:3.21.3` | DHCP on VLAN 10 | User workstation |
+| `pc1` | `enterprise-node:2.0` (Alpine 3.16, OpenSSH 9.0p1 client, smbclient 4.15.13) | DHCP on VLAN 10 | User workstation |
 | `pc2` | `alpine:3.21.3` | DHCP on VLAN 10 | User workstation |
-| `srv1` | `alpine:3.21.3` + OpenSSH | 10.10.35.10 | SSH server |
-| `web1` | `enterprise-web:2.0` + Nginx | 10.10.20.20 | Frontend and reverse proxy |
-| `app1` | `enterprise-app:1.0` + Node.js | 10.10.25.30:3000 | Application API |
-| `files1` | `alpine:3.21.3` + Samba | 10.10.35.40 | Windows-compatible SMB file server |
-| `db1` | `postgres:18.0-alpine3.21` | 10.10.30.10:5432 | PostgreSQL database |
-| `dhcp1` | `alpine:3.21.3` + dnsmasq | 10.10.10.2, 10.10.20.2, 10.10.40.2 | DHCP and DNS |
+| `srv1` | `enterprise-node:2.0` + OpenSSH 9.0p1 | 10.10.35.10 | SSH server |
+| `web1` | `enterprise-web:3.0` + nginx 1.20.0 | 10.10.20.20 | Frontend and reverse proxy |
+| `app1` | `enterprise-app:2.0` + Node.js 18.18.2, Express 4.17.1 | 10.10.25.30:3000 | Application API |
+| `files1` | `enterprise-node:2.0` + Samba 4.15.13 | 10.10.35.40 | Windows-compatible SMB file server |
+| `db1` | `postgres:15.4-alpine` | 10.10.30.10:5432 | PostgreSQL database |
+| `dhcp1` | `enterprise-node:2.0` + dnsmasq 2.86 | 10.10.10.2, 10.10.20.2, 10.10.40.2 | DHCP and DNS |
 | `iot1` | `alpine:3.21.3` | DHCP on VLAN 40 | Quiet IoT endpoint |
 | `iot2` | `alpine:3.21.3` | DHCP on VLAN 40 | Quiet IoT endpoint |
 | `probe1` | `zeek/zeek:7.0.5` | Passive `eth1` on SW2 mirror | Server-side monitoring |
@@ -91,8 +93,10 @@ PC1 and PC2 explicitly use `10.10.10.2` because Docker initially supplies
 Build local images when needed:
 
 ```bash
-docker build -t enterprise-web:2.0 ./web1
-docker build -t enterprise-app:1.0 ./app1
+docker build -t enterprise-node:2.0 ./node
+docker build -t enterprise-r1:1.0 ./r1
+docker build -t enterprise-web:3.0 ./web1
+docker build -t enterprise-app:2.0 ./app1
 ```
 
 Start the complete lab, apply VLANs, and recreate both mirrors:

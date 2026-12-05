@@ -38,8 +38,11 @@ machine.
 | `enterprise.clab.yml` | Containerlab topology |
 | `config/vlan-config.sh` | Applies OVS access-port VLAN tags |
 | `r1/` | FRRouting configuration |
+| `node/` | Legacy Alpine 3.16 image for dhcp1, pc1, srv1, files1 |
 | `web1/` | Nginx image and static HTML |
-| `app1/` | Node.js/Express API image |
+| `app1/` | Node.js/Express API image (pinned by `package-lock.json`) |
+| `inventory.py` | Ground-truth software inventory of the running lab (Module 7 `--inventory`) |
+| `VULNERABLE-SERVICES.md` | Pinned versions, CVE ground truth, attack paths |
 | `commands.txt` | Previously used lab commands |
 | `propmt.txt` | Project context and working requirements |
 
@@ -167,9 +170,11 @@ cd ~/GP/implmentation/network
 Run the following from the repository root on a fresh machine:
 
 ```bash
-mkdir -p db1/data
-docker build -t enterprise-web:2.0 ./web1
-docker build -t enterprise-app:1.0 ./app1
+mkdir -p db1/pg15
+docker build -t enterprise-node:2.0 ./node
+docker build -t enterprise-r1:1.0 ./r1
+docker build -t enterprise-web:3.0 ./web1
+docker build -t enterprise-app:2.0 ./app1
 sudo ovs-vsctl --may-exist add-br sw1
 sudo ovs-vsctl --may-exist add-br sw2
 sudo containerlab deploy --dry-run -t enterprise.clab.yml
@@ -183,25 +188,27 @@ created by Containerlab.
 
 ## Build the local application images
 
-The topology references two local images. Build them before deploying:
+The topology uses four local images. `start-lab.sh` builds them; to build by hand:
 
 ```bash
-docker build -t enterprise-web:2.0 ./web1
-docker build -t enterprise-app:1.0 ./app1
+docker build -t enterprise-node:2.0 ./node   # dhcp1, pc1, srv1, files1: Alpine 3.16 (EOL), pinned packages
+docker build -t enterprise-r1:1.0 ./r1       # FRR plus iptables
+docker build -t enterprise-web:3.0 ./web1    # nginx 1.20.0
+docker build -t enterprise-app:2.0 ./app1    # Node.js 18.18.2 + Express 4.17.1 (package-lock.json, npm ci)
 ```
 
-Check that both images exist:
-
-```bash
-docker image inspect enterprise-web:2.0 enterprise-app:1.0 >/dev/null
-```
+All packages are installed at build time, so deploying the lab needs no internet access.
+The server software is **deliberately outdated and pinned** to exact versions, so the lab has a
+known CVE ground truth. See `VULNERABLE-SERVICES.md` for every version, its CVEs and the attack paths.
+`python3 inventory.py > inventory.json` reads the real installed versions from the running lab
+(the input for Module 7's `--inventory`).
 
 The other images are pulled by Containerlab/Docker:
 
 - `quay.io/frrouting/frr:10.7.1`
 - `zeek/zeek:7.0.5`
-- `alpine:3.21.3`
-- `postgres:18.0-alpine3.21`
+- `alpine:3.21.3` (pc2, iot1, iot2: up-to-date clients)
+- `postgres:15.4-alpine` (db1: an outdated PostgreSQL minor release)
 
 ## Prepare the OVS bridges
 
@@ -517,25 +524,29 @@ After destroying the lab, redeploy it and reapply the VLAN script.
 
 ## Database persistence and reset
 
-The topology bind-mounts `./db1/data` into the PostgreSQL container. This
+The topology bind-mounts `./db1/pg15` into the PostgreSQL container. This
 directory is machine-local lab state and is ignored by Git. A fresh clone
 starts with an empty database directory and PostgreSQL initializes it using
 the credentials in `enterprise.clab.yml`.
 
-On a fresh clone, create the bind-mount directory before deployment:
+On a fresh clone, create the bind-mount directory before deployment
+(`start-lab.sh` does it):
 
 ```bash
-mkdir -p db1/data
+mkdir -p db1/pg15
 ```
 
-To preserve database state, back up `db1/data` separately. To intentionally
+`db1/data` holds the data of the earlier PostgreSQL 18 lab. PostgreSQL 15 cannot read it, so the
+lab no longer mounts it. It can be deleted (`sudo rm -rf db1/data`; its files are owned by root).
+
+To preserve database state, back up `db1/pg15` separately. To intentionally
 reset the database, first destroy the topology, then remove only the local
 database directory and redeploy:
 
 ```bash
 sudo containerlab destroy -t enterprise.clab.yml
-rm -rf db1/data
-mkdir -p db1/data
+sudo rm -rf db1/pg15
+mkdir -p db1/pg15
 sudo containerlab deploy -t enterprise.clab.yml
 bash config/vlan-config.sh
 ```
@@ -609,8 +620,10 @@ git push
 
 ## Limitations
 
-- `enterprise-web:2.0` and `enterprise-app:1.0` are local images; they are
-  built from this repository and are not pulled from a registry.
+- `enterprise-node:2.0`, `enterprise-r1:1.0`, `enterprise-web:3.0` and `enterprise-app:2.0` are
+  local images; they are built from this repository and are not pulled from a registry.
+- The servers run known-vulnerable software on purpose. Never publish their ports or connect the
+  lab to a network you do not control.
 - OVS bridges and VLAN tags are host-level configuration.
 - The current topology uses access-port VLAN tags and does not require a
   trunk.

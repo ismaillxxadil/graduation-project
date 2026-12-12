@@ -31,7 +31,6 @@ topology:
         - ./config/start-zeek.sh:/start-zeek.sh:ro
         - ./config/lab.zeek:/lab.zeek:ro
       exec:
-        - ip link set eth1 up
         # archives the previous run's logs, then starts Zeek (see config/start-zeek.sh)
         - sh /start-zeek.sh
 
@@ -43,7 +42,6 @@ topology:
         - ./config/start-zeek.sh:/start-zeek.sh:ro
         - ./config/lab.zeek:/lab.zeek:ro
       exec:
-        - ip link set eth1 up
         # archives the previous run's logs, then starts Zeek (see config/start-zeek.sh)
         - sh /start-zeek.sh
 

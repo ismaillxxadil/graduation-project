@@ -119,6 +119,23 @@ def relayed_claims(snapshot: dict) -> dict[str, str]:
     return relayed
 
 
+def replaced_claims(claims: list[dict]) -> set[str]:
+    """claim_ids a newer claim in the same slot replaced (upgrade, reinstall); kept as history.
+
+    A slot is one server layer on one port, or one named program on an asset. A claim last seen
+    before the newest claim in its slot was first seen is no longer what runs there.
+    """
+    slots: dict[tuple, list[dict]] = defaultdict(list)
+    for c in claims:
+        slot = c["port"] if c["role"] in SERVER_ROLES and c["port"] is not None else c["name"]
+        slots[(c["asset_id"], c["role"], slot)].append(c)
+    replaced = set()
+    for group in slots.values():
+        newest_start = max(c["first_seen_us"] for c in group)
+        replaced |= {c["claim_id"] for c in group if c["last_seen_us"] < newest_start}
+    return replaced
+
+
 def build(snapshot: dict, zones: Zones | None = None, include_expired: bool = False) -> GraphModel:
     zones = zones or Zones.load()
     events = {row["event_id"]: row for row in snapshot.get("events", [])}
@@ -203,8 +220,11 @@ def build(snapshot: dict, zones: Zones | None = None, include_expired: bool = Fa
             "last_seen_us": row["last_seen_us"], "in_graph": in_graph.get(row["asset_id"], False),
             "evidence_ids": sorted(entity_events.get(("software", row["claim_id"]), ())),
         })
-        if row["role"] in SERVER_ROLES and row["port"] is not None:
-            server_claims[(row["asset_id"], row["port"])].append(software_rows[-1])
+    replaced = replaced_claims(software_rows)
+    for claim in software_rows:
+        claim["current"] = claim["claim_id"] not in replaced
+        if claim["role"] in SERVER_ROLES and claim["port"] is not None:
+            server_claims[(claim["asset_id"], claim["port"])].append(claim)
 
     # ---- services (Module 7's input: product/version only when software proves it) ----
     service_rows = []
@@ -215,14 +235,14 @@ def build(snapshot: dict, zones: Zones | None = None, include_expired: bool = Fa
         # Two layers: the server itself (Zeek HTTP::SERVER, e.g. nginx) and the app framework
         # behind it (HTTP::APPSERVER from X-Powered-By, e.g. Express). Both can be true at once.
         # product/version come from the server layer; a framework is used only when no server
-        # claim exists. Only two different claims on the same layer are a conflict. Claims are
-        # compared by the raw text Zeek saw, so an older parse with no structured version is
-        # the same software, not a conflict.
-        frameworks = sorted({claim["name"] for claim in claims if claim["role"] == "application_server"
-                             and claim["name"]})
+        # claim exists. Only current claims count (replaced ones are history); two different
+        # current claims on one layer are a conflict. Claims are compared by the raw text Zeek
+        # saw, so an older parse with no structured version is the same software, not a conflict.
+        current = [c for c in claims if c["current"]]
+        frameworks = sorted({c["name"] for c in current if c["role"] == "application_server" and c["name"]})
         product = version = None
         for layer in ("server", "application_server"):
-            layer_claims = [c for c in claims if c["role"] == layer]
+            layer_claims = [c for c in current if c["role"] == layer]
             identities = {(c["name"], c["raw_version"]) for c in layer_claims}
             if len(identities) == 1:
                 best = max(layer_claims, key=lambda c: c["version"] is not None)
@@ -230,7 +250,7 @@ def build(snapshot: dict, zones: Zones | None = None, include_expired: bool = Fa
                 break
             if len(identities) > 1:
                 flags.append({"kind": "conflicting_software", "service_id": row["service_id"], "layer": layer,
-                              "claims": sorted(c["claim_id"] for c in claims if c["role"] == layer)})
+                              "claims": sorted(c["claim_id"] for c in layer_claims)})
                 break
         service_rows.append({
             "service_id": row["service_id"], "asset_id": row["asset_id"], "ip": row["ip"],
@@ -284,7 +304,7 @@ def build(snapshot: dict, zones: Zones | None = None, include_expired: bool = Fa
         endpoints[endpoint_id]["in_graph"] = endpoints[endpoint_id]["in_graph"] or in_graph[src]
         flows = representatives(rows)
         edges.append(Edge("ATTEMPTED", stable_id("ATTEMPTED", src, ip, port, transport), src, endpoint_id, {
-            "port": port, "transport": transport, "attempts": len(flows), "sightings": len(rows),
+            "ip": ip, "port": port, "transport": transport, "attempts": len(flows), "sightings": len(rows),
             "first_seen_us": min(r["observed_at_us"] for r in rows),
             "last_seen_us": max(r["observed_at_us"] for r in rows),
             "in_graph": in_graph[src], "inferred": False,

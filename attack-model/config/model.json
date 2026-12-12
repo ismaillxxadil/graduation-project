@@ -1,0 +1,28 @@
+{
+  "scenario": {
+    "entry": ["pc1"],
+    "entry_privilege": "user",
+    "targets": ["db.enterprise.local"]
+  },
+  "auth_protocols": ["ssh", "smb", "rdp", "telnet", "ftp", "postgresql", "mysql", "ldap", "winrm", "vnc"],
+  "credential_probability": 0.5,
+  "priv_level": {
+    "kerberos": 5, "ldap": 5, "postgresql": 5, "mysql": 5,
+    "ssh": 4, "smb": 4, "rdp": 4, "winrm": 4,
+    "http": 3, "ssl": 3, "dns": 3, "dhcp": 3
+  },
+  "priv_level_default": 2,
+  "zone_priv_level": {"iot": 1},
+  "zone_noise": {},
+  "assumptions": {
+    "entry_privilege": "assumed breach: the attacker starts as a normal user on the entry assets",
+    "exploit_remote_effect": "a remote exploit gives the service account (user), not root",
+    "exploit_local_effect": "a local exploit gives root",
+    "assumed_probability": "CVSS exploitability sub-score scaled to (0,1]; a ranking weight, not a measured success rate",
+    "credential_probability": "a client that logs in to a service holds a reusable credential, found with this probability",
+    "zone_peer": "assets in the same zone pass the same firewall rules",
+    "same_zone": "assets in the same zone reach each other without a firewall",
+    "priv_level": "NotLine PrivLevel 1..5 from the node's services; no OS is observed",
+    "noise": "Noise(v) per zone, 1.0 when not set"
+  }
+}

@@ -30,9 +30,13 @@ The same snapshot always gives the same graph. The rules:
   `latency_us` (always null, because Zeek gives no RTT), `bytes_*`, `pkts_*`, `avg_duration_us`,
   first/last seen, probes and `evidence_ids`.
 - **ATTEMPTED** goes from an asset to an `Endpoint`. It is used for connections that got no
-  answer and whose target IP is usable. It is never part of the simulation graph.
-- **Services** carry `product`/`version` only when exactly one server software claim proves
-  them. Otherwise they are null. Conflicting claims raise a `conflicting_software` flag.
+  answer and whose target IP is usable. It carries the target `ip`. It is never part of the simulation graph.
+- **Software** claims carry `current`. A claim last seen before the newest claim in its slot
+  (one server layer on one port, or one named program on an asset) was first seen was replaced
+  by an upgrade or reinstall: it stays as history with `current: false`.
+- **Services** carry `product`/`version` only when exactly one current server software claim
+  proves them. Otherwise they are null. Different current claims raise a `conflicting_software`
+  flag.
 - **Relayed software** is left out. A reverse proxy passes the client's User-Agent to the
   backend and the backend's X-Powered-By back to the client, so Zeek sees those headers on the
   proxy too. A client claim also held by an asset that talks to this one, or an
@@ -55,8 +59,23 @@ The sync is skipped when the snapshot content is unchanged. An older Module 5 wa
 ignored. A failure rolls back everything, including `SyncState`.
 
 Relationship types: `RUNS_SERVICE`, `RUNS_SOFTWARE`, `HAS_SOFTWARE`, `IN_ZONE`,
-`COMMUNICATES_WITH`, `ATTEMPTED`, `MAY_BE_SAME`. The names `Vulnerability` and `AFFECTED_BY`
-are reserved for Module 7.
+`COMMUNICATES_WITH`, `ATTEMPTED`, `MAY_BE_SAME`, `AFFECTED_BY` (`Service` → `Vulnerability`).
+
+The sync is also re-applied when the attached Module 7 file changes (its `generated_at`).
+
+## V(v): Module 7's vulnerabilities (`graph/vulns.py`)
+
+`sync --vulns` (default `vuln-enrichment/data/vulnerability_evidence.json`) attaches Module 7's
+output, but **only** when its `input_snapshot_id` equals this build's `snapshot_id`. Otherwise
+`vulnerability_layer.status` is `stale` (or `missing`) and no CVE is attached. Pipeline order:
+`sync` → Module 7 → `sync` again.
+
+- Neo4j: one `Vulnerability {cve, url, cvss_*}` node per CVE, and
+  `(:Service)-[:AFFECTED_BY {applicable, cpe, matched, source, kb_fetched_at, evidence_ids}]->(:Vulnerability)`.
+  Inventory-only software (no Service node) appears only in the JSON.
+- JSON: `vulnerabilities` (Module 7 records, unchanged), `vulnerability_layer` (`status`,
+  `generated_at`, `kb`, `targets`), and `assets[].vulnerabilities` / `assets[].cpe` filled.
+  The V layer is added after `snapshot_id` is computed, so attaching it never changes the id.
 
 ## Output: `data/graph_snapshot.json`
 

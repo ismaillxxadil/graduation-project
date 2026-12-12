@@ -104,9 +104,12 @@ class PipelineTests(unittest.TestCase):
             server_claim_ids = {row["claim_id"] for row in data["software"]
                                 if row["role"] in {"server", "application_server"}}
             self.assertEqual(service_claim_ids, server_claim_ids)
-            self.assertEqual(len(data["evidence"]), len(data["events"]))
-            self.assertEqual({row["event_id"] for row in data["evidence"]},
-                             {row["event_id"] for row in data["events"]})
+            # Every evidence row has its event; only protocol logs that name nothing (e.g. a refused
+            # DNS query) leave no evidence, because they never create or change anything.
+            evidence_events = {row["event_id"] for row in data["evidence"]}
+            self.assertLessEqual(evidence_events, {row["event_id"] for row in data["events"]})
+            self.assertTrue(all(row["event_type"] == "protocol_observation"
+                                for row in data["events"] if row["event_id"] not in evidence_events))
             self.assertTrue(all(row["role"] != "client" or row["port"] is None for row in data["software"]))
             event_probe = {row["event_id"]: row["probe_id"] for row in data["events"]}
             sightings = defaultdict(list)

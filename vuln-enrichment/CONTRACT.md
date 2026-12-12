@@ -96,6 +96,9 @@ Written atomically. It contains:
   `cvss`, `kb` (`source`, `url`, `fetched_at`) and `evidence_ids` (Module 4 event ids, plus the
   inventory id).
 
+Module 6 attaches this file to the twin graph on its next `sync` (V(v) in S(v)). Module 8 reads
+the CVEs from the graph snapshot, not from this file.
+
 ## Known limits
 
 - NVD returns only CVEs that NVD has already analysed with CPE configurations. CVEs still in

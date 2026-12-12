@@ -801,7 +801,7 @@ def story(facts):
     s.append(table([
         ["Section", "What it holds", "Main reader"],
         [code("services"), "service_id, asset_id, port, transport, application_protocol, product, version, evidence_ids", "Module 7"],
-        [code("assets"), "S(v): macs, ips, hostnames, zones, cpe [], vulnerabilities [], tau_last, ghost", "Modules 8, 9"],
+        [code("assets"), "S(v): macs, ips, hostnames, zones, cpe, vulnerabilities (CVE ids, from Module 7), tau_last, ghost", "Modules 8, 9"],
         [code("observed_edges"), "the simulation graph: COMMUNICATES_WITH with W(e)", "Modules 8, 9"],
         [code("attempted_edges"), "no-answer contacts (opt in)", "reports"],
         [code("inferred_edges"), "MAY_BE_SAME guesses (opt in)", "reports"],

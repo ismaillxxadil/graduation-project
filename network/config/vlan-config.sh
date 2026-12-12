@@ -35,9 +35,9 @@ sudo ovs-vsctl set port ovs2p9 tag=40
 sudo ovs-vsctl set port ovs2p10 tag=40
 
 echo "Renewing DHCP clients after VLAN tags are applied..."
-for node in pc1 pc2 iot1 iot2; do
-    container="${node}"
-    docker exec "$container" sh -c '
+clients="pc1 pc2 iot1 iot2"
+for node in $clients; do
+    docker exec "$node" sh -c '
         killall udhcpc 2>/dev/null || true
         ip addr flush dev eth1
         ip route flush dev eth1
@@ -45,5 +45,15 @@ for node in pc1 pc2 iot1 iot2; do
     '
 done
 
+# A lease can take several discover rounds; wait so the lab is usable when this script ends.
+for node in $clients; do
+    for _ in $(seq 30); do
+        docker exec "$node" ip -4 addr show eth1 | grep -q inet && break
+        sleep 1
+    done
+    docker exec "$node" ip -4 addr show eth1 | grep -q inet \
+        && echo "  $node has a lease" \
+        || echo "  WARNING: $node has no DHCP lease (see /var/log/udhcpc.log in $node)"
+done
 
 echo "VLAN configuration completed."

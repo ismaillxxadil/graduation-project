@@ -255,6 +255,9 @@ def _conn(f: _Fields) -> dict:
         "conn_state": conn_state,
         "history": history,
         "duration_seconds": f.optional("duration", _seconds),
+        "rtt_seconds": f.optional("rtt", _seconds),
+        "orig_syn": f.optional("orig_syn", _str),   # p0f-style SYN fingerprints (lab.zeek)
+        "resp_syn": f.optional("resp_syn", _str),
         **{key: f.optional(key, _count) for key in (
             "orig_bytes", "resp_bytes", "orig_ip_bytes", "resp_ip_bytes", "orig_pkts", "resp_pkts")},
         "missed_bytes": missed,
@@ -300,6 +303,15 @@ def _software(f: _Fields) -> dict:
     }
 
 
+def _arp(f: _Fields) -> dict:
+    """An ARP sender stating its own MAC and IPv4 address (arp.log, written by lab.zeek)."""
+    return {
+        "src_mac": f.required("mac", _mac),
+        "src_ip": f.ip("ip", "src"),            # 0.0.0.0 in an address probe: flagged, not dropped
+        "operation": f.optional("operation", _str),
+    }
+
+
 def _known_service(f: _Fields) -> dict:
     """A service Zeek confirmed by protocol analysis (known_services.log)."""
     names = f.rec.get("service") or []
@@ -327,13 +339,15 @@ class LogType:
     columns: tuple[str | None, str | None] = ("src_ip", "dst_ip")   # data fields -> indexed src_ip/dst_ip
 
 
-PROTOCOL_LOGS = ("dns", "http", "ssh", "ssl", "smb_files", "smb_mapping", "ntlm", "postgresql")
+PROTOCOL_LOGS = ("dns", "http", "ssh", "ssl", "smb_files", "smb_mapping", "ntlm", "postgresql",
+                 "mdns", "ssdp")   # mdns, ssdp: written by lab.zeek
 FLOW = ("zeek_uid", "src_ip", "dst_ip")
 
 LOGS: dict[str, LogType] = {
     "conn": LogType("network_connection", _conn, (*FLOW, "transport")),
     "dhcp": LogType("dhcp_observation", _dhcp, ("source_uids", "message_types"), ("client_ip", "server_ip")),
     "software": LogType("software_observation", _software, ("host_ip",), (None, "host_ip")),
+    "arp": LogType("arp_observation", _arp, ("src_mac", "src_ip"), ("src_ip", None)),
     "known_services": LogType("service_observation", _known_service, ("host_ip", "port", "transport"),
                               (None, "host_ip")),
     **{name: LogType("protocol_observation", partial(_protocol, name), (*FLOW, "src_port", "dst_port"))

@@ -106,7 +106,10 @@ def relayed_claims(snapshot: dict) -> dict[str, str]:
     peers = {"client": defaultdict(set), "application_server": defaultdict(set)}
     for row in snapshot.get("interactions", []):
         src, dst = row.get("source_asset_id"), row.get("target_asset_id")
-        if row["outcome"] == "response_observed" and src and dst:
+        # Only a web hop relays headers: two hosts of one release send the same APT User-Agent and
+        # may also talk SSH or NetBIOS, which must not make one a proxy for the other.
+        web = any(p in (row.get("protocol") or "") for p in ("http", "ssl"))
+        if row["outcome"] == "response_observed" and src and dst and web:
             peers["client"][dst].add(src)
             peers["application_server"][src].add(dst)
     relayed = {}
@@ -134,6 +137,30 @@ def replaced_claims(claims: list[dict]) -> set[str]:
         newest_start = max(c["first_seen_us"] for c in group)
         replaced |= {c["claim_id"] for c in group if c["last_seen_us"] < newest_start}
     return replaced
+
+
+OS_RANK = {"stated": 4, "specific": 3, "generic": 2, "fuzzy": 1}
+
+
+def choose_os(claims: list[dict]) -> tuple[dict, list[str]]:
+    """One OS per asset from Module 5's OS claims -> (asset props, claim_ids in conflict).
+
+    Text that names the OS beats an exact specific p0f match, which beats a generic one, which
+    beats a fuzzy one; the newest wins a tie. Two different OS names at generic rank or better
+    are a conflict (NAT, a shared IP, a spoofed banner); the best one is still used.
+    """
+    matched = [c for c in claims if c["match"] in OS_RANK and c.get("os_name") and c.get("os_class") != "!"]
+    if not matched:
+        return {"os": "unknown", "os_flavor": None,
+                "os_basis": "unmatched_fingerprint" if claims else "none"}, []
+    # A flavor with a version ("Ubuntu 16.04", "7") beats a bare one ("Ubuntu", None) at the same rank.
+    best = max(matched, key=lambda c: (OS_RANK[c["match"]], any(ch.isdigit() for ch in c.get("os_flavor") or ""),
+                                       c["last_seen_us"]))
+    strong = [c for c in matched if OS_RANK[c["match"]] >= OS_RANK["generic"]]
+    conflict = sorted(c["claim_id"] for c in strong) if len({c["os_name"] for c in strong}) > 1 else []
+    return {"os": best["os_name"],
+            "os_flavor": best["os_flavor"] if best["match"] in ("stated", "specific") else None,
+            "os_basis": f'{best["method"]}:{best["match"]}'}, conflict
 
 
 def build(snapshot: dict, zones: Zones | None = None, include_expired: bool = False) -> GraphModel:
@@ -286,14 +313,23 @@ def build(snapshot: dict, zones: Zones | None = None, include_expired: bool = Fa
         elif row["outcome"] == "target_contact_only" and usable_ip(row.get("target_ip")):
             attempts[(src, row["target_ip"], row.get("target_port"), row["transport"])].append(row)
 
+    # Logins the server accepted (Module 5 'login' evidence): proof the client holds a credential.
+    logins: dict[tuple, set[str]] = defaultdict(set)
+    for row in snapshot.get("evidence", []):
+        if row["kind"] == "login" and row["event_id"] in source_events:
+            claim = row["claim"]
+            logins[(claim["source_ip"], claim["target_ip"], claim["target_port"])].add(row["event_id"])
+
     for (src, dst, port, transport), rows in sorted(talks.items(), key=lambda item: tuple(map(str, item[0]))):
         weights = edge_weights(rows)
+        login_ids = set().union(*(logins.get((r["source_ip"], r["target_ip"], port), ()) for r in rows))
         edges.append(Edge("COMMUNICATES_WITH", stable_id("COMMUNICATES_WITH", src, dst, port, transport), src, dst, {
             **weights, "port": port, "transport": transport,
             "service_id": service_by_endpoint.get((dst, port, transport)),
             "probes": _sorted_unique(probes.get(row["event_id"]) for row in rows),
             "in_graph": in_graph[src] and in_graph[dst], "inferred": False,
             "evidence_ids": sorted(row["event_id"] for row in rows),
+            "login_evidence_ids": sorted(login_ids),
         }))
 
     endpoints: dict[str, dict] = {}
@@ -340,16 +376,27 @@ def build(snapshot: dict, zones: Zones | None = None, include_expired: bool = Fa
                 }))
                 flags.append({"kind": "possible_duplicate_device", "asset_ids": [aid, other], "ip": ip})
 
+    # ---- OS (paper 4.2 passive fingerprinting); OS text a proxy only relayed is not its own ----
+    os_claims: dict[str, list[dict]] = defaultdict(list)
+    for row in snapshot.get("os", []):
+        if row.get("source_claim_id") not in relayed:
+            os_claims[row["asset_id"]].append(row)
+
     # ---- assets: state vector S(v) = (ID, CPE, V, tau_last) ----
     asset_rows = []
     for aid, row in sorted(assets.items()):
         cpe = []  # Module 7 derives CPE names; the graph never guesses them.
+        os_props, conflict = choose_os(os_claims[aid])
+        if conflict:
+            flags.append({"kind": "conflicting_os", "asset_id": aid, "claims": conflict})
+        backing = [c["claim_id"] for c in os_claims[aid] if c.get("os_name") == os_props["os"]]
         asset_rows.append({
             "asset_id": aid, "identity_key": row["identity_key"], "identity_state": row["identity_state"],
             "scope": row["scope"], "lifecycle": row["lifecycle_state"],
             "ghost": row["lifecycle_state"] == "dormant", "in_graph": in_graph[aid],
             "macs": sorted(macs[aid]), "ips": sorted(proven_ips[aid]), "requested_ips": sorted(requested_ips[aid]),
             "hostnames": sorted(hostnames[aid]), "zones": asset_zones[aid], "cpe": cpe, "vulnerabilities": [],
+            **os_props, "os_evidence_ids": sorted({e for c in backing for e in entity_events.get(("os", c), ())}),
             "tau_last": activity.get(aid), "first_seen_us": row["first_seen_us"], "last_seen_us": row["last_seen_us"],
             "evidence_ids": sorted(asset_events.get(aid, ())),
         })

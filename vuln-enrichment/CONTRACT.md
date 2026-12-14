@@ -12,7 +12,16 @@ other module. It talks to them only through the files below.
 - `--inventory` (optional): a JSON list of `{ip, port, product, version, ecosystem?, evidence_id?}`
   from a package list or SBOM, for example `apk info -v` or Syft. An entry on the same `ip:port`
   as a service overrides the banner version. Any other entry adds asset-level software (`target_id` `<asset_id>:<product>@<version>`).
-- `config/products.json`: overrides only (see "CPE names" below).
+- Two more kinds of target come from the same snapshot:
+  - **OS** (`source: os_fingerprint`, `target_id` `<asset_id>:os`): an asset whose `os_basis` ends
+    `:stated` (the host named its own OS: CryptoAPI or NTLM "Windows NT 6.1", APT's Ubuntu build) and is
+    not a ghost. A TCP-SYN guess is never looked up. The product is `Windows <flavor>` or the distro
+    name; the NVD query uses part `o`. Every record is `possible` with `assumption: "os_patch_level_unknown"`:
+    a release number never shows which updates are installed.
+  - **Client software** (`source: client_software`, `target_id` `<asset_id>:client:<name>@<version>`):
+    `software[]` rows with role `client`, `current`, a name and a version (browsers, Java, SSH clients).
+    The record carries `protocol` (from the Zeek software type, e.g. `http`) for Module 8's `exploit_client`.
+- `config/products.json`: overrides only (see "CPE names" below). OS entries carry `"part": "o"`.
 
 ## CPE names
 
@@ -43,12 +52,22 @@ link (`f5:nginx_open_source`, an F5 product-line split). No resolved name gives 
 
 ## Matching rules
 
-1. **No version, no match.** A service without a product or version is `unresolved`. It is never
-   looked up.
+1. **No version, no verified match.** A service without a product is `unresolved` and never looked
+   up. A service with a product but no version is `unresolved` (`unknown_version`), but every CVE
+   whose configurations name that product as `vulnerable=true` (any version) is written as
+   `possible`, with `assumption: "unknown_version"`. A product that only appears as a
+   `vulnerable=false` platform does not count.
+   **Inferred runtime.** `products.json` `runs_on` names the runtime a framework needs
+   (`express` → `node.js`). The runtime's CVEs are written on the same target as `possible`, with
+   `product` = the runtime, `version` null and `assumption: "inferred_platform:<framework>"`. The
+   runtime is never seen on the wire; it could be another one (Bun, Deno).
+   These records only feed Module 8's labelled worst case (`--worst-case`).
 2. NVD `configurations` are evaluated locally, with three-valued AND/OR/negate logic over
    `cpeMatch` entries. The entries are the exact version (version + update fields) and
    `versionStart/End Including/Excluding`. An exact version with update `*` means any update of
    that release (`9.9:*` covers `9.9p2`). Update `-` means the release with no update.
+   Version compare drops the word `update` and trailing zero parts, so `1.8.0.121` equals NVD's
+   `1.8.0` update `update_121`, and `11.0` equals `11`.
    - Our product with `vulnerable=true` → its version check.
    - A `vulnerable=false` entry (a platform such as an OS or hardware) → *unknown*.
      Passive capture cannot see it.
@@ -68,6 +87,8 @@ link (`f5:nginx_open_source`, an F5 product-line split). No resolved name gives 
    - `verified`: the configuration is proven true from the observed version.
    - `possible`: it depends on something we cannot observe (platform, patch level, unanalysed range).
    - Ruled-out CVEs are not emitted.
+   - `assumption`: null when the version was observed; otherwise `unknown_version` or
+     `inferred_platform:<framework>` (rule 1).
 
    OSV results are `verified`, because OSV matched the exact package version.
 6. A CVE match is not proof of exploitation. CVSS is a severity, **not** a success probability.
@@ -87,14 +108,25 @@ Written atomically. It contains:
   `vendor:product` names that were queried) and `status`:
   - `enriched`
   - `unresolved`, with `reason` `unknown_product`, `unknown_version` or `no_cpe_mapping`
+    (`unknown_version` targets may carry `possible` records; `cve_count` counts them).
+    A product name that cannot be a CPE name (spaces in parentheses, e.g. `Software Update
+    (unknown version) CFNetwork`) gets only its rule's `add` names and no NVD query.
   - `lookup_failed`, with the error
 
   Nothing is skipped silently. The exit code is 1 if any lookup failed.
 - `vulnerabilities`: one VulnerabilityEvidence record per (target, CVE). Fields: `target_id`,
   `asset_id`, `ip`, `port`, `product`, `version`, `source` (`passive_banner` or
-  `package_inventory`), `cpe`, `cve`, `applicable`, `matched` (the NVD criteria and CNA ranges that hit),
+  `package_inventory`), `cpe` (version `*` when unknown), `cve`, `applicable`, `assumption`, `matched` (the NVD criteria and CNA ranges that hit),
   `cvss`, `kb` (`source`, `url`, `fetched_at`) and `evidence_ids` (Module 4 event ids, plus the
-  inventory id).
+  inventory id). Records keep the first 5 evidence ids; the full list is on the target row once
+  (on CIC data a full copy per record made the file 1.2 GB).
+  `kev` is the date the CVE joined CISA's Known Exploited Vulnerabilities list, else null. It comes
+  from CISA's own catalogue file (one download, cached as `cisa_kev`, refreshed daily), falling back
+  to NVD's `cisaExploitAdd`; with neither (offline, no cached catalogue) it is null.
+  `priority` ranks each host's CVEs 1, 2, … (the same CVE from two products shares a rank):
+  verified first, then known exploited, then network with no privileges and no user interaction
+  (CVSS v2, which has no UI field, counts here), then network with no privileges, then other network,
+  then the rest; ties by higher base score, then CVE id. It is ordering only: no record is dropped.
 
 Module 6 attaches this file to the twin graph on its next `sync` (V(v) in S(v)). Module 8 reads
 the CVEs from the graph snapshot, not from this file.

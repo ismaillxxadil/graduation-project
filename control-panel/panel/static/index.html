@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NotLine Digital Twin: Control Panel</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <strong>NotLine Digital Twin</strong>
+    <span class="muted">control panel: run, watch and understand every module</span>
+  </div>
+  <div class="controls">
+    <label title="Which network the steps run on and the pages show. Each dataset keeps its own results.">
+      dataset <select id="dataset"></select>
+    </label>
+    <label class="toggle" title="Developer mode shows every setting, raw data and the full logs">
+      <input type="checkbox" id="devmode"> Developer mode
+    </label>
+    <label title="Only needed to start or stop the lab. Sent to sudo once, never saved.">
+      sudo password <input type="password" id="password" autocomplete="off" size="10">
+    </label>
+    <span id="jobpill" class="pill idle">idle</span>
+    <button id="stop" class="danger" disabled>Stop</button>
+  </div>
+</header>
+<div class="layout">
+  <nav id="nav" aria-label="Sections"></nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+<section id="console" class="collapsed" aria-label="Live log">
+  <div class="console-head">
+    <span id="statusline" class="small" aria-live="polite"></span>
+    <div id="progress" class="progress"></div>
+    <button id="consoletoggle" class="small" aria-expanded="false">Technical log</button>
+  </div>
+  <pre id="log"></pre>
+</section>
+<div id="tooltip" role="tooltip" hidden></div>
+<script src="/static/replay.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/pages.js"></script>
+</body>
+</html>

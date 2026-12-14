@@ -5,7 +5,7 @@ from graph.builder import Zones, build, version_text
 from graph.export import graph_snapshot
 from graph.vulns import attach_vulnerabilities
 from graph.weights import edge_weights
-from tests.helpers import HOUR, T0, Snap, small_lab
+from tests.helpers import HOUR, T0, Snap, small_lab, vuln_evidence
 
 
 class BuilderTests(unittest.TestCase):
@@ -28,6 +28,11 @@ class BuilderTests(unittest.TestCase):
     def test_latency_is_never_invented(self):
         for edge in self.model.edges_of("COMMUNICATES_WITH"):
             self.assertIsNone(edge.props["latency_us"])
+
+    def test_latency_is_the_mean_handshake_rtt_ignoring_unknown(self):
+        rows = [{"interaction_id": str(i), "observed_at_us": i, "rtt_us": rtt} for i, rtt in enumerate([100, None, 300])]
+        self.assertEqual(edge_weights(rows)["latency_us"], 200)
+        self.assertIsNone(edge_weights(rows[1:2])["latency_us"])
 
     def test_no_answer_is_attempted_never_communicates(self):
         attempted = self.model.edges_of("ATTEMPTED")
@@ -99,6 +104,77 @@ class BuilderTests(unittest.TestCase):
         relayed = sorted((f["asset_id"], f["name"], f["from_asset_id"]) for f in model.flags
                          if f["kind"] == "relayed_software")
         self.assertEqual(relayed, sorted([(ids["web"], "Express", app), (ids["web"], "Wget", ids["pc"])]))
+
+    def test_os_prefers_stated_then_specific_then_generic_then_fuzzy(self):
+        s, ids = small_lab()
+        s.os_claim(ids["pc"], "fuzzy", "Windows", cls="win", seen=T0 + HOUR)
+        s.os_claim(ids["pc"], "generic", "Linux", "2.2.x-3.x")
+        s.change("os", s.os_claim(ids["pc"], "specific", "Linux", "3.11 and newer"), "ev0001")
+        s.os_claim(ids["web"], "none")
+        s.os_claim(ids["iot"], "specific", "Linux", "3.x", method="tcp_synack")
+        s.os_claim(ids["iot"], "stated", "Linux", "Alpine", method="software")
+        assets = {a["asset_id"]: a for a in build(s.doc()).node_list("Asset")}
+        pick = lambda aid: tuple(assets[aid][k] for k in ("os", "os_flavor", "os_basis"))
+        self.assertEqual(pick(ids["pc"]), ("Linux", "3.11 and newer", "tcp_syn:specific"))
+        self.assertEqual(assets[ids["pc"]]["os_evidence_ids"], ["ev0001"])
+        self.assertEqual(pick(ids["iot"]), ("Linux", "Alpine", "software:stated"))
+        self.assertEqual(pick(ids["web"]), ("unknown", None, "unmatched_fingerprint"))
+        self.assertEqual(pick(ids["old"]), ("unknown", None, "none"))
+
+    def test_os_versioned_flavor_beats_a_bare_one(self):
+        s, ids = small_lab()
+        s.os_claim(ids["pc"], "stated", "Windows", "7", method="software", cls="win")
+        s.os_claim(ids["pc"], "stated", "Windows", None, method="software", cls="win", seen=T0 + HOUR)
+        assets = {a["asset_id"]: a for a in build(s.doc()).node_list("Asset")}
+        self.assertEqual(assets[ids["pc"]]["os_flavor"], "7")
+
+    def test_accepted_login_marks_only_its_edge(self):
+        s, ids = small_lab()
+        login = s.event(T0, event_type="protocol_observation")
+        s.evidence.append({"evidence_id": "e-login", "event_id": login, "kind": "login", "subject_id": None,
+                           "claim": {"protocol": "ntlm", "source_ip": "10.10.10.127", "target_ip": "10.10.20.20",
+                                     "target_port": 80}, "observed_at_us": T0})
+        edges = {(e.source, e.props["port"]): e.props for e in build(s.doc()).edges if e.type == "COMMUNICATES_WITH"}
+        self.assertEqual(edges[(ids["pc"], 80)]["login_evidence_ids"], [login])
+        self.assertEqual(edges[(ids["old"], 80)]["login_evidence_ids"], [])
+
+    def test_os_generic_match_has_no_flavor_and_tools_are_ignored(self):
+        s, ids = small_lab()
+        s.os_claim(ids["pc"], "specific", "NMap", "SYN scan", cls="!")
+        s.os_claim(ids["pc"], "generic", "Linux", "2.2.x-3.x")
+        [pc] = [a for a in build(s.doc()).node_list("Asset") if a["asset_id"] == ids["pc"]]
+        self.assertEqual((pc["os"], pc["os_flavor"], pc["os_basis"]), ("Linux", None, "tcp_syn:generic"))
+
+    def test_two_os_names_are_a_conflict_and_fuzzy_never_conflicts(self):
+        s, ids = small_lab()
+        a = s.os_claim(ids["pc"], "generic", "Linux")
+        b = s.os_claim(ids["pc"], "stated", "Windows", method="software", cls="win")
+        s.os_claim(ids["web"], "generic", "Linux")
+        s.os_claim(ids["web"], "fuzzy", "Windows", cls="win")
+        model = build(s.doc())
+        conflicts = [f for f in model.flags if f["kind"] == "conflicting_os"]
+        self.assertEqual(conflicts, [{"kind": "conflicting_os", "asset_id": ids["pc"], "claims": sorted([a, b])}])
+        [pc] = [x for x in model.node_list("Asset") if x["asset_id"] == ids["pc"]]
+        self.assertEqual(pc["os"], "Windows")
+
+    def test_os_text_a_proxy_only_relayed_is_not_the_proxy_os(self):
+        s, ids = small_lab()
+        s.software(ids["pc"], "10.10.10.127", None, "Firefox", None, role="client")
+        relayed = s.software(ids["web"], "10.10.20.20", None, "Firefox", None, role="client")
+        s.flow(ids["pc"], ids["web"], "10.10.10.127", "10.10.20.20", 80)
+        s.os_claim(ids["web"], "stated", "Windows", method="software", cls="win", source_claim_id=relayed)
+        s.os_claim(ids["web"], "generic", "Linux")
+        [web] = [a for a in build(s.doc()).node_list("Asset") if a["asset_id"] == ids["web"]]
+        self.assertEqual((web["os"], web["os_basis"]), ("Linux", "tcp_syn:generic"))
+
+    def test_same_user_agent_over_a_non_web_hop_is_not_relayed(self):
+        s, ids = small_lab()
+        s.software(ids["web"], "10.10.20.20", None, "Debian APT-HTTP", None, role="client")
+        own = s.software(ids["pc"], "10.10.10.127", None, "Debian APT-HTTP", None, role="client")
+        s.flow(ids["web"], ids["pc"], "10.10.20.20", "10.10.10.127", 22, protocol="ssh")
+        s.os_claim(ids["pc"], "stated", "Linux", method="software", source_claim_id=own)
+        [pc] = [a for a in build(s.doc()).node_list("Asset") if a["asset_id"] == ids["pc"]]
+        self.assertEqual(pc["os_basis"], "software:stated")
 
     def test_framework_alone_names_the_product(self):
         s, ids = small_lab()
@@ -190,14 +266,7 @@ class VulnerabilityLayerTests(unittest.TestCase):
     def setUp(self):
         self.model = build(small_lab()[0].doc())
         self.topology_id = graph_snapshot(self.model)["snapshot_id"]
-        [service] = self.model.node_list("Service")
-        record = {"target_id": service["service_id"], "asset_id": service["asset_id"], "cve": "CVE-2021-23017",
-                  "cpe": "cpe:2.3:a:f5:nginx:1.20.0:*:*:*:*:*:*:*", "applicable": "verified", "matched": [],
-                  "source": "passive_banner", "evidence_ids": [], "kb": {"url": "u", "fetched_at": 1.0},
-                  "cvss": {"base_score": 7.7, "attack_vector": "network"}}
-        target = {"target_id": service["service_id"], "asset_id": service["asset_id"], "cpe": record["cpe"]}
-        self.evidence = {"input_snapshot_id": self.topology_id, "generated_at": "t", "targets": [target],
-                         "vulnerabilities": [record]}
+        self.evidence = vuln_evidence(self.model, self.topology_id)
 
     def test_matching_evidence_is_attached_without_changing_the_topology_id(self):
         attach_vulnerabilities(self.model, self.evidence)
@@ -209,6 +278,16 @@ class VulnerabilityLayerTests(unittest.TestCase):
         [node] = self.model.node_list("Vulnerability")
         self.assertEqual(node["cvss_base_score"], 7.7)
         self.assertEqual(len(self.model.edges_of("AFFECTED_BY")), 1)
+
+    def test_assumed_cves_are_kept_labelled_but_not_in_the_asset_v_list(self):
+        assumed = {**self.evidence["vulnerabilities"][0], "cve": "CVE-NODE", "applicable": "possible",
+                   "assumption": "inferred_platform:Express"}
+        attach_vulnerabilities(self.model, {**self.evidence, "vulnerabilities": self.evidence["vulnerabilities"] + [assumed]})
+        doc = graph_snapshot(self.model)
+        self.assertEqual(len(doc["vulnerabilities"]), 2)
+        self.assertEqual(next(a for a in doc["assets"] if a["vulnerabilities"])["vulnerabilities"], ["CVE-2021-23017"])
+        edges = {e.target: e.props.get("assumption") for e in self.model.edges_of("AFFECTED_BY")}
+        self.assertEqual(edges, {"CVE-2021-23017": None, "CVE-NODE": "inferred_platform:Express"})
 
     def test_evidence_for_another_topology_is_not_attached(self):
         attach_vulnerabilities(self.model, {**self.evidence, "input_snapshot_id": "other"})

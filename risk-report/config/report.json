@@ -1,0 +1,6 @@
+{
+  "tau_ready": 0.95,
+  "high_risk_path": 0.8,
+  "max_candidates": 5,
+  "criticality": {}
+}

@@ -10,6 +10,7 @@ docker build -q -t enterprise-node:2.0 ./node
 docker build -q -t enterprise-r1:1.0 ./r1
 docker build -q -t enterprise-web:3.0 ./web1
 docker build -q -t enterprise-app:2.0 ./app1
+docker build -q -t enterprise-iot:1.0 ./iot
 
 echo "=== 1. Rebuilding Containerlab ==="
 sudo containerlab destroy -t enterprise.clab.yml -c

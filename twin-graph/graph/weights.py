@@ -30,12 +30,13 @@ def edge_weights(sightings: list[dict]) -> dict:
     """Aggregate the sightings of one directed edge into its weight vector.
 
     ``flows_per_hour`` divides by the edge's own active window (first to last seen,
-    at least one hour), so old captures do not dilute a link's rate. Latency stays null: Zeek's
-    connection log carries no round-trip time, and the twin never invents one.
+    at least one hour), so old captures do not dilute a link's rate. ``latency_us`` is the mean
+    TCP handshake round trip of the flows where the probe saw the handshake, else null.
     """
     flows = representatives(sightings)
     protocols = sorted({p for row in flows for p in (row.get("protocol") or "").split(",") if p})
     durations = [row["duration_us"] for row in flows if row.get("duration_us") is not None]
+    rtts = [row["rtt_us"] for row in flows if row.get("rtt_us") is not None]
     orig = _total([row.get("orig_bytes") for row in flows])
     resp = _total([row.get("resp_bytes") for row in flows])
     first = min(row["observed_at_us"] for row in sightings)
@@ -46,7 +47,7 @@ def edge_weights(sightings: list[dict]) -> dict:
         "flows": len(flows),
         "sightings": len(sightings),
         "flows_per_hour": round(len(flows) / hours, 6),
-        "latency_us": None,
+        "latency_us": round(sum(rtts) / len(rtts)) if rtts else None,
         "bytes_orig": orig,
         "bytes_resp": resp,
         "bytes_total": None if orig is None and resp is None else (orig or 0) + (resp or 0),

@@ -36,6 +36,15 @@ OPENSSH_FLATTENED_SOFTWARE = (b'{"ts":1795282796.37302,"host":"10.10.35.10",'
                                b'"name":"OpenSSH","version.major":9,"version.minor":9,'
                                b'"unparsed_version":"OpenSSH_9.9"}')
 
+# Recorded from enterprise-iot:1.0 with lab.zeek (names and kernel shortened).
+ARP = b'{"ts":1797110803.982697,"mac":"aa:f1:85:f1:bc:70","ip":"172.22.0.2","operation":"request"}'
+MDNS = (b'{"ts":1797110877.247171,"uid":"CefE6v2FuqIYTBUKV1","id.orig_h":"172.22.0.2","id.orig_p":5353,'
+        b'"id.resp_h":"224.0.0.251","id.resp_p":5353,"name":"iot1.local","address":"172.22.0.2"}')
+SSDP = (b'{"ts":1797110838.589534,"uid":"CjRBAu31FEEsw7VnE6","id.orig_h":"172.22.0.2","id.orig_p":46162,'
+        b'"id.resp_h":"239.255.255.250","id.resp_p":1900,"nts":"ssdp:alive","nt":"upnp:rootdevice",'
+        b'"usn":"uuid:ce842ea1-e494-4245-bf42-761938c94423::upnp:rootdevice",'
+        b'"server":"Linux/6.18 UPnP/1.1 MiniUPnPd/2.3.7","location":"http://172.22.0.2:37317/rootDesc.xml"}')
+
 
 def conn(**over):
     rec = json.loads(HTTP)
@@ -115,6 +124,19 @@ class NormalizeConn(unittest.TestCase):
         self.assertIsNone(validate("conn", n))
         self.assertEqual(n.data["service_hints"], [])
         self.assertIsNone(n.data["duration_seconds"])
+        self.assertIsNone(n.data["rtt_seconds"])
+
+    def test_handshake_rtt_is_kept(self):
+        n = normalize("conn", parse_line(conn(rtt=0.000616)))
+        self.assertEqual(n.data["rtt_seconds"], 0.000616)
+        n = normalize("conn", parse_line(conn(rtt=-1)))
+        self.assertIsNone(n.data["rtt_seconds"])
+        self.assertIn("invalid_optional:rtt", n.flags)
+
+    def test_syn_fingerprints_are_kept_as_text(self):
+        sig = "4:63:*:1460:64240,7:mss,sok,ts,nop,ws:df:*"
+        n = normalize("conn", parse_line(conn(orig_syn=sig)))
+        self.assertEqual((n.data["orig_syn"], n.data["resp_syn"]), (sig, None))
 
     def test_bad_optional_counter_is_nulled_and_flagged(self):
         n = normalize("conn", parse_line(conn(orig_bytes=True, resp_pkts=-1)))
@@ -248,6 +270,24 @@ class NormalizeOtherLogs(unittest.TestCase):
         rec.pop("uid")
         kind, row = run(json.dumps(rec).encode(), "postgresql")
         self.assertEqual((kind, row["error_code"]), ("rejection", "missing_field"))
+
+    def test_arp_keeps_the_sender_binding_and_flags_an_address_probe(self):
+        kind, row = run(ARP, "arp")
+        self.assertEqual((kind, row["event_type"], row["src_ip"]), ("observation", "arp_observation", "172.22.0.2"))
+        self.assertEqual(json.loads(row["data_json"]),
+                         {"src_mac": "aa:f1:85:f1:bc:70", "src_ip": "172.22.0.2", "operation": "request"})
+        kind, row = run(ARP.replace(b"172.22.0.2", b"0.0.0.0"), "arp")
+        self.assertIn("src_unspecified", json.loads(row["quality_flags"]))
+        kind, row = run(ARP.replace(b"aa:f1", b"zz:f1"), "arp")
+        self.assertEqual(kind, "rejection")
+
+    def test_mdns_and_ssdp_are_protocol_logs(self):
+        for raw, log, field, value in ((MDNS, "mdns", "name", "iot1.local"),
+                                       (SSDP, "ssdp", "server", "Linux/6.18 UPnP/1.1 MiniUPnPd/2.3.7")):
+            kind, row = run(raw, log)
+            data = json.loads(row["data_json"])
+            self.assertEqual((kind, row["event_type"], data["protocol"]), ("observation", "protocol_observation", log))
+            self.assertEqual(data["fields"][field], value)
 
 
 class Identity(unittest.TestCase):

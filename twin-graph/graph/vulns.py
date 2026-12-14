@@ -29,7 +29,7 @@ def attach_vulnerabilities(model: GraphModel, evidence: dict | None) -> None:
                              **{f"cvss_{k}": v for k, v in cvss.items()}}
         if row["target_id"] in services:  # inventory-only software has no Service node; JSON keeps it
             edges.append(Edge("AFFECTED_BY", f"{row['target_id']}:{row['cve']}", row["target_id"], row["cve"], {
-                "applicable": row["applicable"], "cpe": row["cpe"], "matched": row["matched"],
+                "applicable": row["applicable"], "assumption": row.get("assumption"), "cpe": row["cpe"], "matched": row["matched"],
                 "source": row["source"], "kb_fetched_at": row["kb"].get("fetched_at"),
                 "evidence_ids": row["evidence_ids"], "in_graph": True}))
     model.nodes["Vulnerability"] = [nodes[cve] for cve in sorted(nodes)]

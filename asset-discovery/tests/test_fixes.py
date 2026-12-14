@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from discovery.db import connect_state
+from discovery.db import SCHEMA_VERSION, connect_state
 from discovery.engine import maintain, run
 from discovery.export import snapshot
 from discovery.main import main
@@ -49,7 +49,7 @@ class FakeModule4:
     def flow(self, seen: int, src: str = IP, dst: str = "10.10.20.20", **extra) -> None:
         data = {"src_ip": src, "src_port": 40000, "dst_ip": dst, "dst_port": 80, "transport": "tcp",
                 "service_hints": ["http"], "conn_state": "SF", "orig_bytes": 93, "resp_bytes": 431,
-                "orig_pkts": 5, "resp_pkts": 4, "duration_seconds": 0.25}
+                "orig_pkts": 5, "resp_pkts": 4, "duration_seconds": 0.25, "rtt_seconds": 0.000616}
         data.update(extra)
         self.add("network_connection", seen, data)
 
@@ -169,16 +169,61 @@ class FixTests(unittest.TestCase):
         run(str(self.m4.path), self.state)
         rows = sorted(snapshot(self.state)["interactions"], key=lambda row: row["observed_at_us"])
         self.assertEqual((rows[0]["orig_bytes"], rows[0]["resp_bytes"], rows[0]["orig_pkts"],
-                          rows[0]["resp_pkts"], rows[0]["duration_us"]), (93, 431, 5, 4, 250_000))
-        self.assertEqual((rows[1]["orig_bytes"], rows[1]["duration_us"]), (None, None))
+                          rows[0]["resp_pkts"], rows[0]["duration_us"], rows[0]["rtt_us"]), (93, 431, 5, 4, 250_000, 616))
+        self.assertEqual((rows[1]["orig_bytes"], rows[1]["duration_us"], rows[1]["rtt_us"]), (None, None, None))
 
     def test_older_schema_is_refused_not_mixed(self):
         raw = sqlite3.connect(self.state)
-        raw.execute("PRAGMA user_version=4")
+        raw.execute(f"PRAGMA user_version={SCHEMA_VERSION - 1}")
         raw.commit()
         raw.close()
         with self.assertRaisesRegex(ValueError, "move the file aside"):
             connect_state(self.state)
+    # Gap 4 (NotLine 4.1): ARP, mDNS and SSDP link a silent device's identifiers to one asset.
+    def test_arp_binds_a_static_host_to_its_mac_and_later_traffic_follows(self):
+        self.m4.flow(T0)
+        self.m4.add("arp_observation", T0 + 1, {"src_mac": MAC, "src_ip": IP, "operation": "reply"})
+        self.m4.add("arp_observation", T0 + 2, {"src_mac": MAC, "src_ip": "0.0.0.0", "operation": "request"})
+        self.m4.flow(T0 + HOUR)
+        run(str(self.m4.path), self.state)
+        assets = self.assets()
+        self.assertNotIn(f"ip:{IP}", assets)   # the IP asset merged into the MAC asset
+        (address,) = [row for row in snapshot(self.state)["addresses"] if row["ip"] == IP]
+        self.assertEqual((address["ip"], address["mac"], address["association_state"]), (IP, MAC, "link_bound"))
+        self.assertEqual(assets[f"mac:{MAC}"]["last_seen_us"], T0 + HOUR)
+
+    def test_mdns_announcement_is_the_host_naming_itself(self):
+        flow = {"zeek_uid": "C1", "src_ip": IP, "src_port": 5353, "dst_ip": "224.0.0.251", "dst_port": 5353}
+        self.m4.ack(T0)
+        self.m4.add("protocol_observation", T0 + 1, {**flow, "protocol": "mdns",
+                                                     "fields": {"name": "iot1.local", "address": IP}})
+        self.m4.add("protocol_observation", T0 + 2, {**flow, "protocol": "mdns",   # a proxy speaking for another host
+                                                     "fields": {"name": "tv.local", "address": "10.10.40.51"}})
+        self.m4.add("protocol_observation", T0 + 3, {**flow, "protocol": "dns", "fields": {
+            "rcode_name": "NOERROR", "query": "50.40.10.10.in-addr.arpa", "answers": ["iot1.local", IP]}})
+        run(str(self.m4.path), self.state)
+        con = sqlite3.connect(self.state)
+        names = set(con.execute("SELECT ip, hostname, self_declared FROM names"))
+        con.close()
+        self.assertEqual(names, {(IP, "iot1.local", 1), ("10.10.40.51", "tv.local", 0)})
+
+    def test_ssdp_notify_gives_software_os_and_announced_service(self):
+        self.m4.add("protocol_observation", T0, {
+            "zeek_uid": "C2", "src_ip": IP, "src_port": 46162, "dst_ip": "239.255.255.250", "dst_port": 1900,
+            "protocol": "ssdp", "fields": {
+                "nts": "ssdp:alive", "usn": "uuid:ce842ea1::upnp:rootdevice",
+                "server": "Linux/6.18.58.1-microsoft-standard-WSL2 UPnP/1.1 MiniUPnPd/2.3.7",
+                "location": f"http://{IP}:37317/rootDesc.xml"}})
+        run(str(self.m4.path), self.state)
+        data = snapshot(self.state)
+        (service,) = data["services"]
+        self.assertEqual((service["port"], service["protocol"], service["state"]), (37317, "upnp", "announced"))
+        (software,) = data["software"]
+        self.assertEqual((software["name"], software["port"], software["role"], software["version"]),
+                         ("MiniUPnPd", 37317, "server", {"major": 2, "minor": 3, "minor2": 7}))
+        (os_claim,) = data["os"]
+        self.assertEqual((os_claim["method"], os_claim["os_name"], os_claim["os_flavor"]), ("ssdp", "Linux", "6.18"))
+
 
 if __name__ == "__main__":
     unittest.main()

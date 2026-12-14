@@ -1,6 +1,26 @@
 {
-  "_comment": "Overrides only. CPE names are resolved from the NVD CPE dictionary (exact product name + rename links). 'use' pins the CPE vendor:product list for a software name; 'add' extends the resolved list where NVD has no rename link.",
+  "_comment": "Overrides only. CPE names are resolved from the NVD CPE dictionary (exact product name + rename links). 'use' pins the CPE vendor:product list for a software name; 'add' extends the resolved list where NVD has no rename link. 'runs_on' names the runtime a framework needs: its CVEs are written as 'possible' with assumption inferred_platform:<framework> (an inference, the runtime is never seen on the wire).",
   "nginx": {"add": ["f5:nginx_open_source"]},
   "apache": {"use": ["apache:http_server"]},
-  "microsoft_iis": {"use": ["microsoft:internet_information_services"]}
+  "microsoft_iis": {"use": ["microsoft:internet_information_services"]},
+  "express": {"runs_on": ["node.js"]},
+  "koa": {"runs_on": ["node.js"]},
+  "fastify": {"runs_on": ["node.js"]},
+  "flask": {"runs_on": ["python"]},
+  "django": {"runs_on": ["python"]},
+  "laravel": {"runs_on": ["php"]},
+  "_comment_os": "Operating systems (part o): pinned, never searched, because NVD names each Windows release as its own product. Their CVEs are always 'possible' (os_patch_level_unknown). Clients: 'java' is Oracle's runtime, 'msie' is Zeek's name for Internet Explorer.",
+  "windows_xp": {"use": ["microsoft:windows_xp"], "part": "o"},
+  "windows_vista": {"use": ["microsoft:windows_vista"], "part": "o"},
+  "windows_7": {"use": ["microsoft:windows_7"], "part": "o"},
+  "windows_8": {"use": ["microsoft:windows_8"], "part": "o"},
+  "windows_8_1": {"use": ["microsoft:windows_8.1"], "part": "o"},
+  "windows_10": {"use": ["microsoft:windows_10"], "part": "o"},
+  "ubuntu": {"use": ["canonical:ubuntu_linux"], "part": "o"},
+  "debian": {"use": ["debian:debian_linux"], "part": "o"},
+  "macos": {"use": ["apple:mac_os_x", "apple:macos"], "part": "o"},
+  "android": {"use": ["google:android"], "part": "o"},
+  "ios": {"use": ["apple:iphone_os"], "part": "o"},
+  "java": {"use": ["oracle:jre", "oracle:jdk"]},
+  "msie": {"use": ["microsoft:internet_explorer"]}
 }

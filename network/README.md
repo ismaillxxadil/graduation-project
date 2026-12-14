@@ -43,8 +43,8 @@ machine.
 | `web1/` | Nginx image and static HTML |
 | `app1/` | Node.js/Express API image (pinned by `package-lock.json`) |
 | `inventory.py` | Ground-truth software inventory of the running lab (Module 7 `--inventory`) |
-| `commands.txt` | Previously used lab commands |
-| `propmt.txt` | Project context and working requirements |
+| `notes/commands.txt` | Previously used lab commands |
+| `notes/prompt.txt`, `notes/context.md` | Project context and early lab notes (older than `TOPOLOGY.md`) |
 
 ## Prerequisites
 
@@ -175,6 +175,7 @@ docker build -t enterprise-node:2.0 ./node
 docker build -t enterprise-r1:1.0 ./r1
 docker build -t enterprise-web:3.0 ./web1
 docker build -t enterprise-app:2.0 ./app1
+docker build -t enterprise-iot:1.0 ./iot
 sudo ovs-vsctl --may-exist add-br sw1
 sudo ovs-vsctl --may-exist add-br sw2
 sudo containerlab deploy --dry-run -t enterprise.clab.yml
@@ -195,11 +196,12 @@ docker build -t enterprise-node:2.0 ./node   # dhcp1, pc1, srv1, files1: Alpine 
 docker build -t enterprise-r1:1.0 ./r1       # FRR plus iptables
 docker build -t enterprise-web:3.0 ./web1    # nginx 1.20.0
 docker build -t enterprise-app:2.0 ./app1    # Node.js 18.18.2 + Express 4.17.1 (package-lock.json, npm ci)
+docker build -t enterprise-iot:1.0 ./iot     # iot1, iot2: Alpine 3.21 + avahi 0.8 (mDNS) + miniupnpd 2.3.7 (SSDP)
 ```
 
 All packages are installed at build time, so deploying the lab needs no internet access.
 The server software is **deliberately outdated and pinned** to exact versions, so the lab has a
-known CVE ground truth (versions in `context.md` and `TOPOLOGY.md`).
+known CVE ground truth (versions in `notes/context.md` and `TOPOLOGY.md`).
 `python3 inventory.py > inventory.json` reads the real installed versions from the running lab
 (the input for Module 7's `--inventory`).
 
@@ -207,7 +209,7 @@ The other images are pulled by Containerlab/Docker:
 
 - `quay.io/frrouting/frr:10.7.1`
 - `zeek/zeek:9.0.2` (Zeek LTS; probes load `config/lab.zeek`)
-- `alpine:3.21.3` (pc2, iot1, iot2: up-to-date clients)
+- `alpine:3.21.3` (pc2: up-to-date client; iot1/iot2 build on it)
 - `postgres:15.4-alpine` (db1: an outdated PostgreSQL minor release)
 
 ## Prepare the OVS bridges
@@ -574,7 +576,7 @@ git init
 git branch -M main
 git status
 git add README.md .gitignore enterprise.clab.yml config r1 web1 app1 \
-  commands.txt propmt.txt
+  notes
 git commit -m "Add enterprise Containerlab topology"
 ```
 
@@ -613,7 +615,7 @@ the first push.
 ### 4. Future updates
 
 ```bash
-git add README.md enterprise.clab.yml config r1 web1 app1 commands.txt propmt.txt
+git add README.md enterprise.clab.yml config r1 web1 app1 notes
 git commit -m "Describe the change"
 git push
 ```

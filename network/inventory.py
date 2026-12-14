@@ -14,7 +14,7 @@ import re
 import subprocess
 import sys
 
-# node, service ip, port, product, how the version is read (apk package name or a command)
+# node, service ip, port (None: no fixed port), product, how the version is read (apk package name or a command)
 SERVICES = [
     ("srv1", "10.10.35.10", 22, "openssh", "apk:openssh-server"),
     ("files1", "10.10.35.40", 445, "samba", "apk:samba-server"),
@@ -22,6 +22,10 @@ SERVICES = [
     ("web1", "10.10.20.20", 80, "nginx", "nginx -v"),
     ("db1", "10.10.30.10", 5432, "postgresql", "postgres --version"),
     ("app1", "10.10.25.30", None, "node.js", "node -v"),
+    ("iot1", None, None, "miniupnpd", "apk:miniupnpd"),   # None ip: DHCP-assigned, read live from eth1
+    ("iot2", None, None, "miniupnpd", "apk:miniupnpd"),
+    ("iot1", None, None, "avahi", "apk:avahi"),
+    ("iot2", None, None, "avahi", "apk:avahi"),
 ]
 APP = ("app1", "10.10.25.30", 3000)       # Express listens here; every npm package lives on app1
 
@@ -40,6 +44,7 @@ def apk(node: str, package: str) -> tuple[str, str]:
 def main() -> int:
     out = []
     for node, ip, port, product, how in SERVICES:
+        ip = ip or re.search(r"inet (\S+)/", sh(node, "ip -4 addr show dev eth1")).group(1)
         if how.startswith("apk:"):
             version, raw = apk(node, how[4:])
             evidence = f"{node}:apk:{how[4:]}-{raw}"

@@ -4,10 +4,13 @@ import urllib.error
 from pathlib import Path
 
 from enrich.kb import KnowledgeBase, exploitability
-from enrich.main import resolve, run
+from enrich.main import prioritize, resolve, run
 from enrich.match import applicability, compare
 
-PRODUCTS = {"nginx": {"add": ["f5:nginx_open_source"]}, "apache": {"use": ["apache:http_server"]}}
+PRODUCTS = {"nginx": {"add": ["f5:nginx_open_source"]}, "apache": {"use": ["apache:http_server"]},
+            "express": {"runs_on": ["node.js"]}, "java": {"use": ["oracle:jre"]},
+            "windows_7": {"use": ["microsoft:windows_7"], "part": "o"},
+            "ubuntu": {"use": ["canonical:ubuntu_linux"], "part": "o"}}
 
 
 def dictionary(*rows):
@@ -50,6 +53,16 @@ NVD = {
             [m("a:openbsd:openssh:*", vulnerable=False)], operator="AND"),
         cve("CVE-SSH-EXACT-P2", [m("a:openbsd:openssh:9.9:p2")]),
     ],
+    "microsoft:windows_7": [cve("CVE-WIN7", [m("o:microsoft:windows_7:-")])],
+    "canonical:ubuntu_linux": [cve("CVE-U1404", [m("o:canonical:ubuntu_linux:14.04")]),
+                               cve("CVE-U1604", [m("o:canonical:ubuntu_linux:16.04")])],
+    "oracle:jre": [cve("CVE-JRE-121", [m("a:oracle:jre:1.8.0:update_121")]),
+                   cve("CVE-JRE-131", [m("a:oracle:jre:1.8.0:update_131")])],
+    "openjsf:express": [cve("CVE-EXPRESS-OLD", [m("a:openjsf:express:*", versionEndExcluding="4.20.0")], score=6.1)],
+    "nodejs:node.js": [
+        cve("CVE-NODE-RCE", [m("a:nodejs:node.js:*", versionEndExcluding="20.0.0")], score=9.8),
+        cve("CVE-LIB-ON-NODE", [m("a:somelib:somelib:*")], [m("a:nodejs:node.js:*", vulnerable=False)], operator="AND"),
+    ],
 }
 
 
@@ -66,12 +79,14 @@ class FakeApi:
 
     def __call__(self, url, body=None, headers=None):
         self.calls.append(url)
+        if "known_exploited" in url:
+            return {"vulnerabilities": [{"cveID": "CVE-NGINX-RANGE", "dateAdded": "2024-01-02"}]}
         if body is not None:
             return {"vulns": [{"id": "GHSA-x", "aliases": ["CVE-EXPRESS"], "severity": []}]}
         if "cpeMatchString=" in url:
             items = CPES.get(url.split("cpe:2.3:a:*:")[1].split("&")[0], [])
             return {"resultsPerPage": len(items), "totalResults": len(items), "products": items}
-        prefix = url.split("cpe:2.3:a:")[1].split("&")[0]
+        prefix = url.split("virtualMatchString=cpe:2.3:")[1][2:].split("&")[0]
         if prefix in self.fail:
             raise urllib.error.URLError("nvd down")
         items = NVD.get(prefix, [])
@@ -101,16 +116,38 @@ class EnrichTests(unittest.TestCase):
         self.assertEqual(self.cves(records, "svc-10.0.0.1-80"), {"CVE-NGINX-RANGE": "verified"})
         self.assertEqual(targets["svc-10.0.0.1-80"]["cpe"], "cpe:2.3:a:f5:nginx:1.30.7:*:*:*:*:*:*:*")
 
+    def test_kev_date_comes_from_the_cisa_catalog_and_its_absence_degrades(self):
+        _, records = self.enrich(graph(("10.0.0.1", 80, "nginx", "1.30.7")))
+        self.assertEqual({r["cve"]: r["kev"] for r in records}, {"CVE-NGINX-RANGE": "2024-01-02"})
+        (Path(self.tmp.name) / "cisa_kev.json").unlink()
+        _, records = self.enrich(graph(("10.0.0.1", 80, "nginx", "1.30.7")), offline=True)
+        self.assertEqual({r["cve"]: r["kev"] for r in records}, {"CVE-NGINX-RANGE": None})
+
     def test_fixed_version_has_no_match(self):
         _, records = self.enrich(graph(("10.0.0.1", 80, "nginx", "1.30.8")))
         self.assertEqual(records, [])
 
-    def test_banner_without_version_stays_unresolved_and_is_never_looked_up(self):
+    def test_banner_without_version_stays_unresolved_with_only_possible_labelled_cves(self):
         targets, records = self.enrich(graph(("10.0.0.2", 3000, "Express", None), ("10.0.0.3", 53, None, None)))
         self.assertEqual(targets["svc-10.0.0.2-3000"]["product"], "Express")
         self.assertEqual(targets["svc-10.0.0.2-3000"]["reason"], "unknown_version")
         self.assertEqual(targets["svc-10.0.0.3-53"]["reason"], "unknown_product")
-        self.assertEqual((records, self.api.calls), ([], []))
+        rows = {r["cve"]: (r["applicable"], r["assumption"], r["product"], r["cpe"]) for r in records}
+        self.assertEqual(rows, {
+            "CVE-EXPRESS-OLD": ("possible", "unknown_version", "Express", "cpe:2.3:a:openjsf:express:*:*:*:*:*:*:*:*"),
+            "CVE-NODE-RCE": ("possible", "inferred_platform:Express", "node.js", "cpe:2.3:a:nodejs:node.js:*:*:*:*:*:*:*:*")})
+        self.assertTrue(all(r["target_id"] == "svc-10.0.0.2-3000" for r in records))   # stays on the service
+
+    def test_platform_only_mention_is_not_a_flaw_of_the_runtime(self):
+        from enrich.match import affected_criteria
+        on_node, node_rce = NVD["nodejs:node.js"][1]["cve"], NVD["nodejs:node.js"][0]["cve"]
+        self.assertEqual(affected_criteria(on_node, {"nodejs:node.js"}), [])
+        self.assertEqual(affected_criteria(node_rce, {"nodejs:node.js"}), ["cpe:2.3:a:nodejs:node.js:*:*:*:*:*:*:*:*"])
+
+    def test_known_framework_version_is_verified_and_its_runtime_stays_possible(self):
+        _, records = self.enrich(graph(("10.0.0.2", 3000, "Express", "4.19.0")))
+        self.assertEqual({r["cve"]: (r["applicable"], r["assumption"]) for r in records},
+                         {"CVE-EXPRESS-OLD": ("verified", None), "CVE-NODE-RCE": ("possible", "inferred_platform:Express")})
 
     def test_banner_patch_level_unknown_is_possible_not_verified(self):
         _, records = self.enrich(graph(("10.0.0.4", 22, "OpenSSH", "9.9")))
@@ -133,8 +170,31 @@ class EnrichTests(unittest.TestCase):
     def test_inventory_package_with_ecosystem_uses_osv(self):
         inventory = [{"ip": "10.0.0.2", "port": 3000, "product": "express", "version": "4.17.1", "ecosystem": "npm"}]
         _, records = self.enrich(graph(("10.0.0.2", 3000, "Express", None)), inventory)
-        self.assertEqual([(r["cve"], r["advisory"], r["kb"]["source"]) for r in records],
+        self.assertEqual([(r["cve"], r["advisory"], r["kb"]["source"]) for r in records if r["kb"]["source"] == "osv"],
                          [("CVE-EXPRESS", "GHSA-x", "osv")])
+        self.assertEqual({r["assumption"] for r in records if r["kb"]["source"] == "nvd"}, {"inferred_platform:express"})
+
+    def test_self_named_os_and_client_software_become_targets(self):
+        doc = graph(("10.0.0.1", 80, "nginx", "1.30.7"))
+        doc["assets"] = [{"asset_id": "win", "ips": ["10.0.0.5"], "os": "Windows", "os_flavor": "7",
+                          "os_basis": "software:stated", "os_evidence_ids": [f"ev-ua{i}" for i in range(8)]},
+                         {"asset_id": "ubu", "ips": ["10.0.0.6"], "os": "Linux", "os_flavor": "Ubuntu 14.04",
+                          "os_basis": "software:stated"},
+                         {"asset_id": "syn", "ips": ["10.0.0.7"], "os": "Windows", "os_flavor": "7 or 8",
+                          "os_basis": "tcp_syn:specific"}]                    # a TCP guess: no OS target
+        doc["software"] = [{"asset_id": "win", "ip": "10.0.0.5", "role": "client", "software_type": "HTTP::BROWSER",
+                            "name": "Java", "version": "1.8.0.121", "current": True, "evidence_ids": ["ev-java"]}]
+        targets, records = self.enrich(doc)
+        self.assertEqual(targets["win:os"]["cpe"], "cpe:2.3:o:microsoft:windows_7:*:*:*:*:*:*:*:*")
+        self.assertNotIn("syn:os", targets)
+        self.assertEqual({r["cve"]: (r["applicable"], r["assumption"]) for r in records if r["asset_id"] != "asset-10.0.0.1"},
+                         {"CVE-WIN7": ("possible", "os_patch_level_unknown"),
+                          "CVE-U1404": ("possible", "os_patch_level_unknown"),     # 16.04's CVE is not here
+                          "CVE-JRE-121": ("possible", None)})   # update_121 is 1.8.0.121 (banner: may hide a suffix); 131 is not
+        win7 = next(r for r in records if r["cve"] == "CVE-WIN7")
+        self.assertEqual((len(win7["evidence_ids"]), len(targets["win:os"]["evidence_ids"])), (5, 8))  # full list once
+        java = next(r for r in records if r["cve"] == "CVE-JRE-121")
+        self.assertEqual((java["target_id"], java["protocol"], java["port"]), ("win:client:Java@1.8.0.121", "http", None))
 
     def test_version_ranges_and_precision(self):
         self.assertEqual(compare("1.30.7", "1.30.8"), {-1})
@@ -146,6 +206,8 @@ class EnrichTests(unittest.TestCase):
         self.assertEqual(compare("9.9", "9.9", exact=False), {0, 1})
         self.assertEqual(compare("9.9p1", "9.9p1", exact=False), {0})       # a shown suffix hides nothing
         self.assertEqual(compare("9.9", "9.9p2"), {-1})                      # inventory: 9.9 is exactly 9.9
+        self.assertEqual(compare("11.0", "11"), {0})
+        self.assertEqual(compare("1.8.0.121", "1.8.0update_121"), {0})
         edge = {"configurations": NVD["f5:nginx"][0]["cve"]["configurations"]}
         self.assertTrue(applicability(edge, {"f5:nginx"}, "1.25.0")[0])      # start including
         self.assertFalse(applicability(edge, {"f5:nginx"}, "1.30.8")[0])     # end excluding
@@ -193,6 +255,7 @@ class EnrichTests(unittest.TestCase):
         self.assertEqual(resolve("node.js", kb, PRODUCTS), ["nodejs:node.js"])  # "." in the CPE name
         self.assertEqual(resolve("Apache", kb, PRODUCTS), ["apache:http_server"])
         self.assertEqual(resolve("unknownd", kb, PRODUCTS), [])
+        self.assertEqual(resolve("Software Update (unknown version) CFNetwork", kb, PRODUCTS), [])  # never asked: NVD 404s
 
     def test_unbounded_wildcard_is_possible_until_the_cna_ranges_decide(self):
         wildcard = {"configurations": [{"nodes": [{"operator": "OR", "cpeMatch": [m("a:openbsd:openssh:*")]}]}]}
@@ -220,6 +283,19 @@ class EnrichTests(unittest.TestCase):
                          {"attack_vector": "local", "privileges_required": "low", "user_interaction": True})
         self.assertEqual(exploitability("AV:N/AC:M/Au:S/C:P/I:P/A:P"),
                          {"attack_vector": "network", "privileges_required": "low", "user_interaction": None})
+
+    def test_each_host_ranks_proven_exploited_remote_flaws_first_and_keeps_every_record(self):
+        def rec(cve, score, vector="AV:N/PR:N/UI:N", kev=None, applicable="verified", host="a"):
+            return {"asset_id": host, "ip": None, "cve": cve, "applicable": applicable, "kev": kev,
+                    "cvss": {"base_score": score, **exploitability("CVSS:3.1/" + vector)}}
+        records = [rec("C-click", 9.8, "AV:N/PR:N/UI:R"), rec("C-local", 9.9, "AV:L/PR:N/UI:N"),
+                   rec("C-remote", 7.5), rec("C-kev", 5.0, kev="2022-01-10"), rec("C-possible", 10.0, applicable="possible"),
+                   rec("C-remote", 7.5), rec("C-other-host", 1.0, host="b")]
+        prioritize(records)
+        order = sorted({(r["priority"], r["cve"]) for r in records if r["asset_id"] == "a"})
+        self.assertEqual([c for _, c in order], ["C-kev", "C-remote", "C-click", "C-local", "C-possible"])
+        self.assertEqual(len(records), 7)                  # the duplicate shares its rank, nothing is dropped
+        self.assertEqual(records[-1]["priority"], 1)       # ranks are per host
 
 
 if __name__ == "__main__":

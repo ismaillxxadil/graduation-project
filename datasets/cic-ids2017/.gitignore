@@ -1,0 +1,4 @@
+# Downloaded captures and everything built from them (tens of GB); configs and scripts are kept.
+pcap/
+zeek-logs/
+data/

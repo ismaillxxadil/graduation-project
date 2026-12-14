@@ -1,0 +1,8 @@
+{
+  "comment": "CIC-IDS2017 subnets, from the dataset page (unb.ca/cic/datasets/ids-2017.html). First match wins.",
+  "default_zone": "external",
+  "zones": [
+    {"name": "victim_lan", "cidrs": ["192.168.10.0/24"], "description": "victim network: DC, 2 Ubuntu servers, 10 workstations"},
+    {"name": "firewall_nat", "cidrs": ["172.16.0.0/24"], "description": "firewall inside address: inbound internet traffic is NATed to it"}
+  ]
+}

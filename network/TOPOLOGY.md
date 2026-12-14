@@ -314,7 +314,7 @@ wireshark -k -i ovs2p3           # only web1's port; no mirror needed
 sudo tcpdump -ni ovs2p_probe     # same idea, in the terminal
 ```
 
-> **Note:** the old command in `commands.txt` (`docker exec -i probe1 tcpdump ...`) does **not** work, because tcpdump is not in the Zeek image.
+> **Note:** the old command in `notes/commands.txt` (`docker exec -i probe1 tcpdump ...`) does **not** work, because tcpdump is not in the Zeek image.
 
 ---
 
@@ -360,5 +360,5 @@ Observed on the running lab on 2026-11-19:
 6. **The firewall allows TCP 443 to web1, but nginx serves only port 80.** There is no HTTPS.
 7. **db1 has no application tables.** `/api/users` is hard-coded. Only `/api/users/search` touches the database, and it is intentionally SQL-injectable.
 8. **The VLAN 20 DHCP pool exists, but no server in VLAN 20 uses DHCP.** web1 is static. The pool exists only because dhcp1 has a leg in VLAN 20.
-9. **Some docs are out of date.** `README.md` says probe1 has tcpdump and lists fewer nodes. `context.md` says r1 routes only VLANs 10/20/30. When they disagree with this page, trust `enterprise.clab.yml` and the scripts.
+9. **Some docs are out of date.** `README.md` says probe1 has tcpdump and lists fewer nodes. `notes/context.md` says r1 routes only VLANs 10/20/30. When they disagree with this page, trust `enterprise.clab.yml` and the scripts.
 10. **IoT devices are isolated in VLAN 40 on purpose.** r1 has no VLAN 40 interface, so iot1/iot2 can only reach dhcp1 (`10.10.40.2`, for DHCP and DNS). Docker gives them an `eth0` default route, which `enterprise.clab.yml` removes at boot. Without that, their traffic would leave through the management network, where no probe sees it.

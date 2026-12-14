@@ -45,7 +45,7 @@ To see the same thing from the shell: `python3 -m logingest read --after 0 --lim
 | `source_id` | TEXT | `probe1:conn`, or `probe1:conn:archive/<run>` for an archived file |
 | `probe_id` | TEXT | `probe1` (sw2) or `probe2` (sw1), from the config, never guessed |
 | `log_type` | TEXT | the Zeek log: `conn`, `dhcp`, `software`, `known_services`, or a protocol log (see below) |
-| `event_type` | TEXT | `network_connection`, `dhcp_observation`, `software_observation`, `service_observation`, or `protocol_observation` |
+| `event_type` | TEXT | `network_connection`, `dhcp_observation`, `software_observation`, `service_observation`, `arp_observation`, or `protocol_observation` |
 | `schema_version` | INTEGER | `1` |
 | `observed_at_us` | INTEGER | Zeek `ts`, microseconds since 1970 (UTC), exact |
 | `observed_at` | TEXT | same time, `2026-11-19T18:58:24.123456Z` |
@@ -69,6 +69,8 @@ To see the same thing from the shell: `python3 -m logingest read --after 0 --lim
 | `service_hints` | list of strings | Zeek's guess, e.g. `["http"]`. Empty list if unknown |
 | `conn_state`, `history` | string or null | e.g. `SF`, `ShADadFf` |
 | `duration_seconds` | float or null | Zeek omits it for one-packet connections |
+| `rtt_seconds` | float or null | TCP handshake round trip seen by the probe (client SYN to client's first ACK, from `lab.zeek`). Null when the handshake was not seen |
+| `orig_syn`, `resp_syn` | string or null | The client's SYN and the server's SYN-ACK as p0f-style signatures `ver:ttl:olen:mss:wsize,scale:olayout:quirks:pclass` (from `lab.zeek`; `olen`/`pclass` are `*`). Null when that packet was not seen. Classified by Module 5 |
 | `orig_bytes`, `resp_bytes`, `orig_ip_bytes`, `resp_ip_bytes`, `orig_pkts`, `resp_pkts`, `missed_bytes` | int or null | |
 | `local_orig`, `local_resp` | bool or null | |
 
@@ -111,17 +113,31 @@ A service Zeek confirmed by protocol analysis (it saw the protocol work, not jus
 | `transport` | string | `tcp` / `udp` |
 | `services` | list of strings | Zeek's names, e.g. `["HTTP"]`, `["POSTGRESQL"]`. Empty names are dropped, so it can be `[]` |
 
+### `data_json` for `arp_observation` (`arp.log`, written by `lab.zeek`)
+
+An ARP sender stating its own MAC and IPv4 address on the link. The probe writes one line per
+(MAC, IP) every 5 minutes, so a repeated announcement is coalesced before it reaches Module 4.
+No connection, so `zeek_uid` is null.
+
+| Field | Type | Notes |
+|---|---|---|
+| `src_mac` | string | lower-case, `aa:bb:cc:dd:ee:ff` |
+| `src_ip` | string | the sender's address; `0.0.0.0` in an address probe (flagged `src_unspecified`) |
+| `operation` | string or null | `request` or `reply` |
+
 ### `data_json` for `protocol_observation`
 
 One line of a connection-based protocol log: `dns`, `http`, `ssh`, `ssl`, `smb_files`,
-`smb_mapping`, `ntlm`, `postgresql`. Module 4 does not interpret these. It keeps the flow and
+`smb_mapping`, `ntlm`, `postgresql`, and from `lab.zeek`: `mdns` (`name`, `address`: one A/AAAA
+record a host announced on port 5353) and `ssdp` (`nts`, `nt`, `usn`, `server`, `location`: the
+headers of a UPnP NOTIFY). Module 4 does not interpret these. It keeps the flow and
 copies the rest of Zeek's record unchanged, so a consumer reads Zeek's documented fields.
 
 | Field | Type | Notes |
 |---|---|---|
 | `protocol` | string | the log name, e.g. `dns` |
 | `zeek_uid`, `src_ip`, `src_port`, `dst_ip`, `dst_port` | | as in `network_connection`; join with conn by `zeek_uid` + `probe_id` |
-| `fields` | object | every other Zeek field, e.g. dns `query`/`answers`, ntlm `hostname`/`server_dns_computer_name`, postgresql `user`/`database` |
+| `fields` | object | every other Zeek field, e.g. dns `query`/`answers`, ntlm `hostname`/`server_dns_computer_name`, postgresql `user`/`database`, ssdp `server` |
 
 ## Quality flags
 

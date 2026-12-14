@@ -1,0 +1,184 @@
+{
+ "source": "https://www.unb.ca/cic/datasets/ids-2017.html (Victim and attacker networks information; attack schedule)",
+ "use": "answer key for scoring only: no module reads this file",
+ "hosts": {
+  "192.168.10.3": {
+   "role": "DNS + Domain Controller",
+   "os": "Windows",
+   "os_version": "Server 2016"
+  },
+  "192.168.10.50": {
+   "role": "Web server (public 205.174.165.68)",
+   "os": "Linux",
+   "os_version": "Ubuntu 16"
+  },
+  "192.168.10.51": {
+   "role": "Ubuntu server (public 205.174.165.66)",
+   "os": "Linux",
+   "os_version": "Ubuntu 12"
+  },
+  "192.168.10.19": {
+   "role": "workstation",
+   "os": "Linux",
+   "os_version": "Ubuntu 14.04 32-bit"
+  },
+  "192.168.10.17": {
+   "role": "workstation",
+   "os": "Linux",
+   "os_version": "Ubuntu 14.04 64-bit"
+  },
+  "192.168.10.16": {
+   "role": "workstation",
+   "os": "Linux",
+   "os_version": "Ubuntu 16.04 32-bit"
+  },
+  "192.168.10.12": {
+   "role": "workstation",
+   "os": "Linux",
+   "os_version": "Ubuntu 16.04 64-bit"
+  },
+  "192.168.10.9": {
+   "role": "workstation",
+   "os": "Windows",
+   "os_version": "7 Pro 64-bit"
+  },
+  "192.168.10.5": {
+   "role": "workstation",
+   "os": "Windows",
+   "os_version": "8.1 64-bit"
+  },
+  "192.168.10.8": {
+   "role": "workstation",
+   "os": "Windows",
+   "os_version": "Vista 64-bit"
+  },
+  "192.168.10.14": {
+   "role": "workstation",
+   "os": "Windows",
+   "os_version": "10 Pro 32-bit"
+  },
+  "192.168.10.15": {
+   "role": "workstation",
+   "os": "Windows",
+   "os_version": "10 64-bit"
+  },
+  "192.168.10.25": {
+   "role": "workstation",
+   "os": "macOS",
+   "os_version": "unknown"
+  },
+  "172.16.0.1": {
+   "role": "Firewall inside address (NAT for all inbound attacks)",
+   "os": "unknown",
+   "os_version": "unknown"
+  }
+ },
+ "attacks": [
+  {
+   "day": "tuesday",
+   "name": "FTP-Patator / SSH-Patator brute force",
+   "from": "172.16.0.1",
+   "to": [
+    "192.168.10.50"
+   ],
+   "ports": [
+    21,
+    22
+   ]
+  },
+  {
+   "day": "wednesday",
+   "name": "DoS slowloris / Slowhttptest / Hulk / GoldenEye",
+   "from": "172.16.0.1",
+   "to": [
+    "192.168.10.50"
+   ],
+   "ports": [
+    80
+   ]
+  },
+  {
+   "day": "wednesday",
+   "name": "Heartbleed",
+   "from": "172.16.0.1",
+   "to": [
+    "192.168.10.51"
+   ],
+   "ports": [
+    444
+   ],
+   "cve": "CVE-2014-0160"
+  },
+  {
+   "day": "thursday",
+   "name": "Web attack: brute force, XSS, SQL injection",
+   "from": "172.16.0.1",
+   "to": [
+    "192.168.10.50"
+   ],
+   "ports": [
+    80
+   ]
+  },
+  {
+   "day": "thursday",
+   "name": "Infiltration: Metasploit on Win Vista, then internal port scan",
+   "from": "172.16.0.1",
+   "to": [
+    "192.168.10.8"
+   ],
+   "ports": []
+  },
+  {
+   "day": "thursday",
+   "name": "Infiltration: Cool disk on Mac",
+   "from": "172.16.0.1",
+   "to": [
+    "192.168.10.25"
+   ],
+   "ports": []
+  },
+  {
+   "day": "thursday",
+   "name": "Infiltration second step: port scan from the infected Vista",
+   "from": "192.168.10.8",
+   "to": [
+    "all other clients"
+   ],
+   "ports": []
+  },
+  {
+   "day": "friday",
+   "name": "Botnet ARES",
+   "from": "172.16.0.1",
+   "to": [
+    "192.168.10.15",
+    "192.168.10.9",
+    "192.168.10.14",
+    "192.168.10.5",
+    "192.168.10.8"
+   ],
+   "ports": []
+  },
+  {
+   "day": "friday",
+   "name": "Port scan",
+   "from": "172.16.0.1",
+   "to": [
+    "192.168.10.50"
+   ],
+   "ports": []
+  },
+  {
+   "day": "friday",
+   "name": "DDoS LOIT",
+   "from": "172.16.0.1",
+   "to": [
+    "192.168.10.50"
+   ],
+   "ports": [
+    80
+   ]
+  }
+ ]
+}

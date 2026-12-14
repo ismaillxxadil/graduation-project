@@ -14,7 +14,11 @@ RANGES = {"versionStartIncluding": {0, 1}, "versionStartExcluding": {1},
 
 
 def tokens(version: str) -> list:
-    return [int(t) if t.isdigit() else t for t in re.findall(r"\d+|[a-z]+", version.lower())]
+    """'1.8.0:update_121' and '1.8.0.121' give the same tokens; so do '11.0' and '11'."""
+    found = [int(t) if t.isdigit() else t for t in re.findall(r"\d+|[a-z]+", version.lower()) if t != "update"]
+    while len(found) > 1 and found[-1] == 0:
+        found.pop()
+    return found
 
 
 def release(version: str) -> str:
@@ -135,3 +139,11 @@ def applicability(cve: dict, prefixes: set, version: str, exact: bool = False) -
         if verdict is not None:
             return verdict, sorted(set(evidence)) + cna_hits
     return result, sorted(set(evidence))
+
+
+def affected_criteria(cve: dict, prefixes: set) -> list:
+    """Criteria that name our product as the vulnerable one: the CVE holds for some version of it.
+    Used when the version is unknown; a platform-only mention (vulnerable: false) does not count."""
+    # shortcut: negated nodes are not evaluated; NVD uses negate on our own product almost never.
+    return sorted({m["criteria"] for config in cve.get("configurations", []) for n in config["nodes"]
+                   for m in n["cpeMatch"] if m["vulnerable"] and ":".join(m["criteria"].split(":")[3:5]) in prefixes})

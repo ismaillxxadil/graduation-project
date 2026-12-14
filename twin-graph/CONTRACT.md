@@ -27,8 +27,9 @@ The same snapshot always gives the same graph. The rules:
   transport), built from answered interactions only. Sightings that share a `communication_id`
   are one flow, and only the sighting with the most bytes counts. The weights are W(e):
   `protocol`, `flows`, `flows_per_hour` (flows divided by the edge's own first-to-last-seen window, at least one hour),
-  `latency_us` (always null, because Zeek gives no RTT), `bytes_*`, `pkts_*`, `avg_duration_us`,
-  first/last seen, probes and `evidence_ids`.
+  `latency_us` (mean TCP handshake round trip over the flows whose handshake the probe saw, null if none), `bytes_*`, `pkts_*`, `avg_duration_us`,
+  first/last seen, probes and `evidence_ids`. `login_evidence_ids` lists Module 5's `login` evidence
+  (an accepted NTLM/SSH login) on that source→target:port; empty when none was seen.
 - **ATTEMPTED** goes from an asset to an `Endpoint`. It is used for connections that got no
   answer and whose target IP is usable. It carries the target `ip`. It is never part of the simulation graph.
 - **Software** claims carry `current`. A claim last seen before the newest claim in its slot
@@ -42,7 +43,19 @@ The same snapshot always gives the same graph. The rules:
   proxy too. A client claim also held by an asset that talks to this one, or an
   application-server claim also held by an asset this one talks to, is not this asset's
   software. It gets no node and raises a `relayed_software` flag naming the real host
-  (`from_asset_id`). Server banners are kept: proxies replace them.
+  (`from_asset_id`). Server banners are kept: proxies replace them. Only web hops (`http`/`ssl`
+  flows that got a response) count as relaying: hosts sharing an identical apt User-Agent but
+  talking SMB/SSH/FTP keep their own claims.
+- **OS** (§4.2 passive fingerprinting) comes from Module 5's `os` claims. Each asset gets `os`
+  (`Linux`, `Windows`, `macOS`, ... or `unknown`), `os_flavor`, `os_basis` and
+  `os_evidence_ids`. The best claim wins: text that names the OS (`stated`), then an exact
+  specific p0f match, then a generic one, then a fuzzy one; at the same rank a flavor with a version
+  number beats a bare one (`7` over an unversioned `Windows`), then newest first. `os_flavor` (a version
+  or distro) is set only for stated and specific matches. `os_basis` is `<method>:<match>`, or
+  `unmatched_fingerprint` (fingerprints seen, none known) or `none` (no TCP handshake or OS text
+  seen). OS text from a relayed software claim and p0f's tool class (`!`, e.g. a scanner) are
+  ignored. Two different OS names at generic rank or better raise a `conflicting_os` flag; the
+  best claim is still used. The graph never derives an OS CPE (that is Module 7's job).
 - **Zones** come from `config/zones.json`, using proven IPs only (`IN_ZONE`).
 - **MAY_BE_SAME** (`inferred=true`) links a MAC device that only *requested* an IP to the device
   seen using that IP. It is shown, never merged, and left out of the simulation graph.
@@ -71,10 +84,11 @@ output, but **only** when its `input_snapshot_id` equals this build's `snapshot_
 `sync` → Module 7 → `sync` again.
 
 - Neo4j: one `Vulnerability {cve, url, cvss_*}` node per CVE, and
-  `(:Service)-[:AFFECTED_BY {applicable, cpe, matched, source, kb_fetched_at, evidence_ids}]->(:Vulnerability)`.
+  `(:Service)-[:AFFECTED_BY {applicable, assumption, cpe, matched, source, kb_fetched_at, evidence_ids}]->(:Vulnerability)`.
   Inventory-only software (no Service node) appears only in the JSON.
 - JSON: `vulnerabilities` (Module 7 records, unchanged), `vulnerability_layer` (`status`,
-  `generated_at`, `kb`, `targets`), and `assets[].vulnerabilities` / `assets[].cpe` filled.
+  `generated_at`, `kb`, `targets`), and `assets[].vulnerabilities` / `assets[].cpe` filled
+  (`assets[].vulnerabilities` leaves out records with an `assumption`; they stay in `vulnerabilities`).
   The V layer is added after `snapshot_id` is computed, so attaching it never changes the id.
 
 ## Output: `data/graph_snapshot.json`

@@ -624,7 +624,7 @@ def story(facts):
         f"<b>Output 1:</b> the graph in <b>Neo4j</b>, a graph database you can query and look at in a browser.",
         f"<b>Output 2:</b> {code('twin-graph/data/graph_snapshot.json')}, the hand-off file for Modules 7, 8 and 9.",
         "<b>Honest by design:</b> no answer is never treated as a connection, a product is never guessed, and "
-        "latency stays empty because Zeek does not measure it.",
+        "latency stays empty when the probe did not see the TCP handshake.",
     ]))
     s.append(note(f"Module 6 never imports Module 5 code and never opens Module 4. Its rules are in "
                   f"{code('twin-graph/CONTRACT.md')}."))
@@ -637,7 +637,7 @@ def story(facts):
     s.append(schema_diagram())
     s.append(table([
         ["Dot (node)", "What it is", "Who needs it"],
-        ["Asset", "One device, with its state vector S(v): MACs, IPs, hostnames, CPE, CVEs, last activity τ<sub>last</sub>.", "all modules"],
+        ["Asset", "One device, with its state vector S(v): MACs, IPs, hostnames, OS, CPE, CVEs, last activity τ<sub>last</sub>.", "all modules"],
         ["Service", "A port that really answered, e.g. web1 80/tcp http. Carries product + version only when software proves it.", "Module 7"],
         ["Software", "A software name/version Zeek saw, e.g. nginx 1.30.7 (server) or Wget (client).", "Module 7"],
         ["Zone", "A lab VLAN (users, dmz, application, database, management, iot), from a config file.", "Modules 8, 9"],
@@ -669,7 +669,8 @@ def story(facts):
                                                f"{facts['name'](sample.target)}:{sp['port']}"],
         ["protocol", "proto", code("protocol"), esc(sp["protocol"])],
         ["how often", "freq (flows/hour)", code("flows_per_hour"), f"{sp['flows']} flows → {sp['flows_per_hour']:.3f} / hour"],
-        ["delay", "lat", code("latency_us"), "<font color='#C0392B'><b>empty</b></font>: Zeek has no RTT, so we never invent one"],
+        ["delay", "lat", code("latency_us"), f"{sp['latency_us']} µs (mean TCP handshake round trip)" if sp["latency_us"] is not None
+         else "<font color='#C0392B'><b>empty</b></font>: no TCP handshake seen, so we never invent one"],
         ["how much", "vol", code("bytes_total"), f"{sp['bytes_total']:,} bytes ({sp['pkts_orig']} + {sp['pkts_resp']} packets)"],
         ["proof", "—", code("evidence_ids"), f"{len(sp['evidence_ids'])} Module 4 event ids"],
     ], [62, 80, 100, 235]))
@@ -801,7 +802,7 @@ def story(facts):
     s.append(table([
         ["Section", "What it holds", "Main reader"],
         [code("services"), "service_id, asset_id, port, transport, application_protocol, product, version, evidence_ids", "Module 7"],
-        [code("assets"), "S(v): macs, ips, hostnames, zones, cpe, vulnerabilities (CVE ids, from Module 7), tau_last, ghost", "Modules 8, 9"],
+        [code("assets"), "S(v): macs, ips, hostnames, zones, os (+ os_flavor, os_basis), cpe, vulnerabilities (CVE ids, from Module 7), tau_last, ghost", "Modules 8, 9"],
         [code("observed_edges"), "the simulation graph: COMMUNICATES_WITH with W(e)", "Modules 8, 9"],
         [code("attempted_edges"), "no-answer contacts (opt in)", "reports"],
         [code("inferred_edges"), "MAY_BE_SAME guesses (opt in)", "reports"],

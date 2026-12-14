@@ -9,7 +9,7 @@ HOUR = 3_600 * 1_000_000
 class Snap:
     def __init__(self):
         self.assets, self.addresses, self.services, self.claims = [], [], [], []
-        self.interactions, self.events, self.changes = [], [], []
+        self.interactions, self.events, self.changes, self.os, self.evidence = [], [], [], [], []
         self.seq = 0
 
     def event(self, seen, probe="probe1", event_type="network_connection"):
@@ -52,8 +52,17 @@ class Snap:
                               "first_seen_us": seen[0], "last_seen_us": seen[1]})
         return claim_id
 
+    def os_claim(self, asset_id, match, name=None, flavor=None, method="tcp_syn", cls="unix", seen=T0,
+                 source_claim_id=None):
+        claim_id = f"os-{len(self.os)}"
+        self.os.append({"claim_id": claim_id, "asset_id": asset_id, "method": method, "observation": "sig",
+                        "source_claim_id": source_claim_id, "os_class": cls if name else None,
+                        "os_name": name, "os_flavor": flavor, "match": match,
+                        "first_seen_us": seen, "last_seen_us": seen})
+        return claim_id
+
     def flow(self, src, dst, src_ip, dst_ip, port, seen=T0, probe="probe1", answered=True, comm=None,
-             orig=100, resp=400, protocol="http", duration_us=1000):
+             orig=100, resp=400, protocol="http", duration_us=1000, rtt_us=None):
         event_id = self.event(seen, probe)
         self.interactions.append({
             "interaction_id": f"int-{event_id}", "communication_id": comm or f"comm-{event_id}",
@@ -62,14 +71,15 @@ class Snap:
             "transport": "tcp", "protocol": protocol,
             "outcome": "response_observed" if answered else "target_contact_only",
             "observed_at_us": seen, "orig_bytes": orig, "resp_bytes": resp if answered else 0,
-            "orig_pkts": 3, "resp_pkts": 2 if answered else 0, "duration_us": duration_us})
+            "orig_pkts": 3, "resp_pkts": 2 if answered else 0, "duration_us": duration_us,
+            "rtt_us": rtt_us})
         return event_id
 
     def doc(self, watermark=None):
         return {"schema_version": 4, "change_watermark": watermark or len(self.changes),
                 "assets": self.assets, "addresses": self.addresses, "services": self.services,
-                "software": self.claims, "interactions": self.interactions, "events": self.events,
-                "changes": self.changes, "evidence": []}
+                "software": self.claims, "os": self.os, "interactions": self.interactions, "events": self.events,
+                "changes": self.changes, "evidence": self.evidence}
 
 
 def small_lab():
@@ -91,3 +101,15 @@ def small_lab():
     s.flow(pc, None, "10.10.10.127", "ff02::fb", 5353, T0, answered=False)    # multicast noise
     s.flow(old, web, "10.10.35.99", "10.10.20.20", 80, T0)
     return s, {"pc": pc, "web": web, "iot": iot, "old": old, "svc": svc}
+
+
+def vuln_evidence(model, topology_id, generated_at="t"):
+    """Module 7 evidence with one verified CVE on the lab's only service."""
+    [service] = model.node_list("Service")
+    record = {"target_id": service["service_id"], "asset_id": service["asset_id"], "cve": "CVE-2021-23017",
+              "cpe": "cpe:2.3:a:f5:nginx:1.20.0:*:*:*:*:*:*:*", "applicable": "verified", "matched": [],
+              "source": "passive_banner", "evidence_ids": [], "kb": {"url": "u", "fetched_at": 1.0},
+              "cvss": {"base_score": 7.7, "attack_vector": "network"}}
+    target = {"target_id": service["service_id"], "asset_id": service["asset_id"], "cpe": record["cpe"]}
+    return {"input_snapshot_id": topology_id, "generated_at": generated_at, "targets": [target],
+            "vulnerabilities": [record]}

@@ -42,6 +42,34 @@
     "evidence_id": "app1:node:18.18.2"
   },
   {
+    "ip": "10.10.40.102",
+    "port": null,
+    "product": "miniupnpd",
+    "version": "2.3.7",
+    "evidence_id": "iot1:apk:miniupnpd-2.3.7-r0"
+  },
+  {
+    "ip": "10.10.40.142",
+    "port": null,
+    "product": "miniupnpd",
+    "version": "2.3.7",
+    "evidence_id": "iot2:apk:miniupnpd-2.3.7-r0"
+  },
+  {
+    "ip": "10.10.40.102",
+    "port": null,
+    "product": "avahi",
+    "version": "0.8",
+    "evidence_id": "iot1:apk:avahi-0.8-r19"
+  },
+  {
+    "ip": "10.10.40.142",
+    "port": null,
+    "product": "avahi",
+    "version": "0.8",
+    "evidence_id": "iot2:apk:avahi-0.8-r19"
+  },
+  {
     "ip": "10.10.25.30",
     "port": null,
     "product": "accepts",

@@ -12,4 +12,4 @@ python3 -m unittest -v                         # tests, no network
 ```
 
 Set `NVD_API_KEY` for 10x faster NVD lookups. CPE names are resolved from the NVD CPE dictionary.
-`config/products.json` only holds overrides, for names the dictionary cannot resolve.
+`config/products.json` only holds overrides, for names the dictionary cannot resolve, and the runtime a framework needs (`runs_on`), used for labelled `possible` CVEs.

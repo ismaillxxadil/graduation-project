@@ -20,14 +20,17 @@ from .db import (
     stable_id,
     transaction,
 )
+from .osfp import from_syn, from_text
 from .rules import (
     connection_rule,
     connection_volume,
     dhcp_rule,
+    login_rule,
     names_rule,
     scope_for,
     service_rule,
     software_rule,
+    ssdp_rule,
     usable_ip,
 )
 
@@ -36,7 +39,8 @@ CORRELATION_WINDOW_US = 100_000
 LEASE_CONTINUITY_US = 3_600 * 1_000_000
 DEFAULT_DORMANT_AFTER_US = 3_600 * 1_000_000
 DEFAULT_EXPIRED_AFTER_US = 24 * 3_600 * 1_000_000
-SERVICE_STATES = ("response_observed", "protocol_observed", "confirmed")   # weakest first
+SERVICE_STATES = ("announced", "response_observed", "protocol_observed", "confirmed")   # weakest first
+BOUND = ("assigned", "link_bound")   # an address its MAC owns: a DHCP ACK, or the host's own ARP
 SERVER_ROLES = {"server", "application_server"}
 
 
@@ -48,11 +52,11 @@ def _ensure_asset(con, scope: str, key: str, state: str, seen: int, ip: str | No
                   initial_lifecycle: str = "active") -> str:
     row = None
     if ip and key.startswith("ip:"):
-        # A DHCP ACK proves which MAC owns this IP from that moment on, so traffic
-        # observed after the assignment belongs to the MAC device (problem 2).
+        # A DHCP ACK or the host's own ARP proves which MAC owns this IP from that moment
+        # on, so traffic observed after it belongs to the MAC device (problem 2).
         row = con.execute(
             "SELECT x.asset_id FROM addresses x JOIN assets a ON a.asset_id=x.asset_id "
-            "WHERE x.scope=? AND x.ip=? AND x.association_state='assigned' "
+            "WHERE x.scope=? AND x.ip=? AND x.association_state IN ('assigned','link_bound') "
             "AND a.identity_key LIKE 'mac:%' AND x.first_seen_us <= ? "
             "ORDER BY x.first_seen_us DESC LIMIT 1",
             (scope, ip, seen),
@@ -111,6 +115,7 @@ def _address(con, asset_id: str, scope: str, ip: str, seen: int, event_id: str,
         "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(asset_id,scope,ip) DO UPDATE SET "
         "mac=COALESCE(excluded.mac,mac), hostname=COALESCE(excluded.hostname,hostname), "
         "association_state=CASE WHEN excluded.association_state='assigned' THEN 'assigned' "
+        "WHEN excluded.association_state='link_bound' AND association_state!='assigned' THEN 'link_bound' "
         "WHEN association_state='requested' THEN excluded.association_state ELSE association_state END, "
         "first_seen_us=MIN(first_seen_us,excluded.first_seen_us), "
         "last_seen_us=MAX(last_seen_us,excluded.last_seen_us)",
@@ -204,6 +209,7 @@ def _merge_asset(con, source_id: str, target_id: str, event_id: str, seen: int,
     )
     con.execute("UPDATE services SET asset_id=? WHERE asset_id=?", (target_id, source_id))
     con.execute("UPDATE software_claims SET asset_id=? WHERE asset_id=?", (target_id, source_id))
+    con.execute("UPDATE os_claims SET asset_id=? WHERE asset_id=?", (target_id, source_id))
     con.execute(
         "UPDATE interactions SET source_asset_id=CASE WHEN source_asset_id=? THEN ? ELSE source_asset_id END, "
         "target_asset_id=CASE WHEN target_asset_id=? THEN ? ELSE target_asset_id END "
@@ -259,6 +265,24 @@ def _reconcile_assignment(con, target_id: str, scope: str, ip: str, mac: str,
     return target_id
 
 
+def _os_claim(con, obs: dict, asset_id: str, ip: str, method: str, observation: str,
+              found: dict | None, source_claim_id: str | None = None) -> None:
+    """One OS observation of an asset; an unmatched fingerprint is kept as match 'none'."""
+    scope, seen = scope_for(ip), obs["observed_at_us"]
+    found = found or {"cls": None, "name": None, "flavor": None, "match": "none"}
+    claim_id = stable_id("os", asset_id, scope, ip, method, observation)
+    con.execute(
+        "INSERT INTO os_claims(claim_id,asset_id,scope,ip,method,observation,source_claim_id,os_class,os_name,"
+        "os_flavor,match,first_seen_us,last_seen_us) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(claim_id) DO UPDATE SET first_seen_us=MIN(first_seen_us,excluded.first_seen_us), "
+        "last_seen_us=MAX(last_seen_us,excluded.last_seen_us)",
+        (claim_id, asset_id, scope, ip, method, observation, source_claim_id, found["cls"], found["name"],
+         found["flavor"], found["match"], seen, seen),
+    )
+    add_change(con, "os", claim_id, obs["event_id"], "observed", seen,
+               {"asset_id": asset_id, "ip": ip, "method": method, "observation": observation, **found})
+
+
 def _communication_id(con, obs: dict, rule: dict, outcome: str) -> tuple[str, bool]:
     seen = obs["observed_at_us"]
     rows = con.execute(
@@ -292,6 +316,12 @@ def _connection(con, obs: dict) -> None:
     communication_id, correlated = _communication_id(con, obs, rule, outcome)
     claim = {"rule": rule, "communication_id": communication_id, "correlated_sighting": correlated}
     evidence_id = add_evidence(con, event_id, "connection", target_id, claim, seen)
+    data = obs["data"]
+    if source_id and data.get("orig_syn"):
+        _os_claim(con, obs, source_id, rule["source_ip"], "tcp_syn", data["orig_syn"], from_syn(data["orig_syn"]))
+    if target_id and data.get("resp_syn"):
+        _os_claim(con, obs, target_id, rule["target_ip"], "tcp_synack", data["resp_syn"],
+                  from_syn(data["resp_syn"], response=True))
     if rule["service_supported"] and target_id and rule["target_port"] is not None:
         _service(con, obs, target_id, rule["target_ip"], rule["target_port"], rule["transport"],
                  rule["protocol"], rule["service_state"])
@@ -300,7 +330,7 @@ def _connection(con, obs: dict) -> None:
     con.execute(
         "INSERT OR IGNORE INTO interactions(interaction_id,communication_id,event_id,evidence_id,scope,source_asset_id,"
         "target_asset_id,source_ip,target_ip,source_port,target_port,transport,protocol,outcome,observed_at_us,"
-        "orig_bytes,resp_bytes,orig_pkts,resp_pkts,duration_us) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "orig_bytes,resp_bytes,orig_pkts,resp_pkts,duration_us,rtt_us) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (interaction_id, communication_id, event_id, evidence_id,
          scope_for(rule["source_ip"] if source_ok else rule["target_ip"]), source_id, target_id,
          rule["source_ip"], rule["target_ip"], rule["source_port"], rule["target_port"], rule["transport"],
@@ -332,6 +362,38 @@ def _dhcp(con, obs: dict) -> None:
         elif mac and usable_ip(rule["requested_ip"]):
             _address(con, asset_id, rule["scope"], rule["requested_ip"], seen, event_id, "requested", mac)
     add_change(con, "evidence", evidence_id, event_id, "recorded", seen, {"kind": "dhcp", "asset_id": asset_id})
+
+
+def _arp(con, obs: dict) -> None:
+    """ARP: a host states its own MAC and IP on the link (NotLine 4.1, entity resolution by MAC).
+    It binds the IP to the MAC as a DHCP ACK does, and keeps a host that opens no connection seen."""
+    data, seen, event_id = obs["data"], obs["observed_at_us"], obs["event_id"]
+    ip, mac = data.get("src_ip"), data.get("src_mac")
+    if not (mac and usable_ip(ip)):
+        return   # an address probe (0.0.0.0) claims no address yet
+    # shortcut: a proxy-ARP router answers with its own MAC for other hosts' IPs; trust ARP only
+    # on links without proxy ARP, or add a per-network "proxy_arp" list if one is ever needed.
+    scope = scope_for(ip)
+    asset_id = _ensure_asset(con, scope, _identity_key(mac=mac), "identified", seen, ip)
+    asset_id = _reconcile_assignment(con, asset_id, scope, ip, mac, seen, event_id)
+    add_evidence(con, event_id, "arp", asset_id, {"ip": ip, "mac": mac, "operation": data.get("operation")}, seen)
+    _address(con, asset_id, scope, ip, seen, event_id, "link_bound", mac)
+
+
+def _ssdp(con, obs: dict) -> None:
+    """A UPnP device's own NOTIFY: the port it serves, its OS and its software, all as it states them."""
+    rule = ssdp_rule(obs["data"])
+    ip = rule["ip"]
+    if not usable_ip(ip):
+        return
+    asset_id = _observe_ip(con, obs, ip, "source_observed", "ssdp_device")
+    add_evidence(con, obs["event_id"], "ssdp", asset_id, {"rule": rule}, obs["observed_at_us"])
+    if rule["port"] is not None:
+        _service(con, obs, asset_id, ip, rule["port"], "tcp", "upnp", "announced")
+    if rule["os"] and (found := from_text(rule["os"])):
+        _os_claim(con, obs, asset_id, ip, "ssdp", rule["os"], found)
+    if rule["software"]["software_name"]:
+        _software(con, {**obs, "data": rule["software"]})
 
 
 def _compatible_service(con, asset_id: str, scope: str, ip: str, port: int,
@@ -372,6 +434,9 @@ def _software(con, obs: dict) -> None:
         "asset_id": asset_id, "ip": ip, "port": rule["port"], "role": rule["role"], "name": rule["name"],
         "version": rule["version"], "unparsed_version": rule["unparsed_version"], "attribution": rule["attribution"],
     })
+    text = " ".join(t for t in (name, raw) if t)
+    if found := from_text(text):
+        _os_claim(con, obs, asset_id, ip, "software", text, found, claim_id)
     if rule["role"] in SERVER_ROLES and port != -1:
         protocol = rule["software_type"].split("::", 1)[0].lower() or None
         service_id = _compatible_service(con, asset_id, scope, ip, port, protocol)
@@ -393,17 +458,23 @@ def _known_service(con, obs: dict) -> None:
 
 
 def _protocol(con, obs: dict) -> None:
-    """Protocol logs only label addresses with names; they never create assets."""
+    """Protocol logs only label addresses with names; they never create assets, except a
+    device's own SSDP announcement."""
+    if obs["data"].get("protocol") == "ssdp":
+        return _ssdp(con, obs)
     names = names_rule(obs["data"])
     if names:
         add_evidence(con, obs["event_id"], "names", None, {"names": names}, obs["observed_at_us"])
     for ip, hostname, self_declared in names:
         _name(con, obs, ip, hostname, self_declared)
+    if login := login_rule(obs["data"]):
+        add_evidence(con, obs["event_id"], "login", None, login, obs["observed_at_us"])
 
 
 HANDLERS = {
     "network_connection": _connection,
     "dhcp_observation": _dhcp,
+    "arp_observation": _arp,
     "software_observation": _software,
     "service_observation": _known_service,
     "protocol_observation": _protocol,

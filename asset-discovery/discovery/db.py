@@ -9,8 +9,14 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 5
-VOLUME_COLUMNS = ("orig_bytes", "resp_bytes", "orig_pkts", "resp_pkts", "duration_us")
+SCHEMA_VERSION = 8
+# Without these, flow correlation scans every interaction per connection (quadratic on big captures).
+INDEXES = """
+CREATE INDEX IF NOT EXISTS interactions_flow ON interactions(source_ip, target_ip, source_port, target_port);
+CREATE INDEX IF NOT EXISTS interactions_communication ON interactions(communication_id);
+CREATE INDEX IF NOT EXISTS changes_version ON changes(entity_type, entity_id, entity_version);
+"""
+VOLUME_COLUMNS = ("orig_bytes", "resp_bytes", "orig_pkts", "resp_pkts", "duration_us", "rtt_us")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cursor (
@@ -98,6 +104,21 @@ CREATE TABLE IF NOT EXISTS software_claims (
     first_seen_us INTEGER NOT NULL,
     last_seen_us INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS os_claims (
+    claim_id TEXT PRIMARY KEY,
+    asset_id TEXT NOT NULL REFERENCES assets(asset_id),
+    scope TEXT NOT NULL,
+    ip TEXT NOT NULL,
+    method TEXT NOT NULL,
+    observation TEXT NOT NULL,
+    source_claim_id TEXT,
+    os_class TEXT,
+    os_name TEXT,
+    os_flavor TEXT,
+    match TEXT NOT NULL,
+    first_seen_us INTEGER NOT NULL,
+    last_seen_us INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS interactions (
     interaction_id TEXT PRIMARY KEY,
     communication_id TEXT NOT NULL,
@@ -118,7 +139,8 @@ CREATE TABLE IF NOT EXISTS interactions (
     resp_bytes INTEGER,
     orig_pkts INTEGER,
     resp_pkts INTEGER,
-    duration_us INTEGER
+    duration_us INTEGER,
+    rtt_us INTEGER
 );
 CREATE TABLE IF NOT EXISTS changes (
     change_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -179,7 +201,9 @@ def connect_state(path: str | Path, read_only: bool = False) -> sqlite3.Connecti
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys=ON")
     con.execute("PRAGMA busy_timeout=5000")
-    for pragma in ["query_only=ON"] if read_only else ["journal_mode=WAL", "synchronous=FULL"]:
+    # NORMAL, not FULL: a crash can lose only the last commits, and the cursor rolls back with them,
+    # so those Module 4 rows are simply processed again (Module 4 keeps FULL: it is the source).
+    for pragma in ["query_only=ON"] if read_only else ["journal_mode=WAL", "synchronous=NORMAL"]:
         con.execute(f"PRAGMA {pragma}")
     version = con.execute("PRAGMA user_version").fetchone()[0]
     if version == 0 and not read_only:
@@ -188,6 +212,8 @@ def connect_state(path: str | Path, read_only: bool = False) -> sqlite3.Connecti
         con.close()
         raise ValueError(f"{path} has Module 5 schema v{version}, this code needs v{SCHEMA_VERSION}: "
                          "move the file aside and run again to rebuild it from Module 4")
+    if not read_only:  # indexes only speed up lookups, so existing v8 files get them too
+        con.executescript(INDEXES)
     return con
 
 
@@ -285,7 +311,7 @@ def add_evidence(con: sqlite3.Connection, event_id: str, kind: str, subject_id: 
 def add_change(con: sqlite3.Connection, entity_type: str, entity_id: str, event_id: str,
                action: str, observed_at_us: int, payload: dict) -> None:
     entity_version = con.execute(
-        "SELECT COUNT(*)+1 FROM changes WHERE entity_type=? AND entity_id=?",
+        "SELECT COALESCE(MAX(entity_version),0)+1 FROM changes WHERE entity_type=? AND entity_id=?",  # = COUNT+1: changes is append-only
         (entity_type, entity_id),
     ).fetchone()[0]
     con.execute(

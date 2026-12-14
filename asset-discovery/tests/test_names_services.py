@@ -1,11 +1,12 @@
 """Hostnames (DHCP, DNS, NTLM), confirmed services (known_services) and network-agnostic scopes."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from discovery.engine import run
-from discovery.export import snapshot
+from discovery.export import snapshot, write_snapshot
 from discovery.rules import names_rule, scope_for
 from test_fixes import T0, FakeModule4
 
@@ -59,6 +60,18 @@ class NamesAndServicesTests(unittest.TestCase):
             "fields": {"hostname": "PC1", "server_nb_computer_name": "FILES1",
                        "server_dns_computer_name": "files1"}})
         self.assertEqual(self.hostnames(), {PC: "pc1", "10.10.35.40": "files1"})
+
+    def test_streamed_snapshot_file_equals_the_snapshot(self):
+        self.dns(T0, "web1.enterprise.local", [WEB])
+        self.m4.flow(T0 + 1, src=PC, dst=WEB, dst_port=80, service_hints=["http"])
+        expected = self.snap()
+        path = Path(self.tmp.name) / "snapshot.json"
+        write_snapshot(self.state, str(path))
+        written = json.loads(path.read_text())
+        self.assertTrue(written["events"] and written["changes"] and written["assets"])
+        self.assertNotIn("data", written["events"][0])
+        self.assertEqual({k: v for k, v in written.items() if k != "generated_at"},
+                         {k: v for k, v in expected.items() if k != "generated_at"})
 
     def test_known_service_is_confirmed_and_never_downgraded(self):
         self.m4.add("service_observation", T0, {"host_ip": "10.10.30.10", "port": 5432, "transport": "tcp",

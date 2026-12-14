@@ -13,6 +13,8 @@ from pathlib import Path
 NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 CPE = "https://services.nvd.nist.gov/rest/json/cpes/2.0"
 OSV = "https://api.osv.dev/v1/query"
+KEV = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+KEV_MAX_AGE_S = 86400                        # CISA adds entries most weekdays; one small file, so refresh daily
 SCHEMA = 2                                   # bump when cached item fields change
 CVSS_KEYS = ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2")
 LEVEL = {"N": "none", "L": "low", "H": "high", "S": "low", "M": "high"}   # PR (v3/v4), Au (v2)
@@ -55,13 +57,13 @@ class KnowledgeBase:
         self.used: dict[str, dict] = {}
         self._last_call = 0.0
 
-    def nvd(self, prefix: str) -> dict:
-        """Every non-rejected CVE whose NVD configurations mention cpe:2.3:a:<vendor:product>."""
-        return self._cached(f"nvd_{prefix}", lambda: [
+    def nvd(self, prefix: str, part: str = "a") -> dict:
+        """Every non-rejected CVE whose NVD configurations mention cpe:2.3:<part>:<vendor:product>."""
+        return self._cached(f"nvd_{prefix}" if part == "a" else f"nvd_{part}_{prefix}", lambda: [
             {"id": c["id"], "published": c.get("published"), "last_modified": c.get("lastModified"),
              "cvss": cvss(c.get("metrics", {})), "configurations": c.get("configurations", []),
-             "affected": c.get("affected", [])}
-            for c in (v["cve"] for v in self._pages(f"{NVD}?virtualMatchString=cpe:2.3:a:{prefix}", "vulnerabilities"))
+             "affected": c.get("affected", []), "kev": c.get("cisaExploitAdd")}
+            for c in (v["cve"] for v in self._pages(f"{NVD}?virtualMatchString=cpe:2.3:{part}:{prefix}", "vulnerabilities"))
             if c.get("vulnStatus") != "Rejected"])
 
     def cpe_products(self, product: str) -> dict:
@@ -89,6 +91,12 @@ class KnowledgeBase:
             {"id": v["id"], "aliases": v.get("aliases", []), "severity": v.get("severity", [])}
             for v in self.fetch(OSV, body).get("vulns", [])])
 
+    def kev(self) -> dict:
+        """CISA's Known Exploited Vulnerabilities catalog: one ~2 MB file, so KEV status never needs an NVD refetch."""
+        return self._cached("cisa_kev", lambda: [{"id": v["cveID"], "added": v.get("dateAdded")}
+                                                 for v in self.fetch(KEV)["vulnerabilities"]],
+                            min(self.max_age_s, KEV_MAX_AGE_S))
+
     def _pages(self, url: str, key: str) -> list:
         """All pages of an NVD 2.0 endpoint, within the public rate limit."""
         items, start = [], 0
@@ -108,11 +116,11 @@ class KnowledgeBase:
             if not page["resultsPerPage"] or start >= page["totalResults"]:
                 return items
 
-    def _cached(self, key: str, load) -> dict:
+    def _cached(self, key: str, load, max_age_s: float | None = None) -> dict:
         path = self.root / (re.sub(r"[^\w.-]+", "_", key) + ".json")
         cached = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
         cached = cached if cached and cached.get("schema") == SCHEMA else None
-        if cached and (self.offline or time.time() - cached["fetched_at"] < self.max_age_s):
+        if cached and (self.offline or time.time() - cached["fetched_at"] < (self.max_age_s if max_age_s is None else max_age_s)):
             return self._use(key, cached)
         if self.offline:
             raise LookupError(f"{key}: not in the offline cache")

@@ -6,7 +6,8 @@ import unittest
 
 from graph.builder import build
 from graph.export import graph_snapshot
-from tests.helpers import small_lab
+from graph.vulns import attach_vulnerabilities
+from tests.helpers import small_lab, vuln_evidence
 
 URI = os.environ.get("NEO4J_URI")
 PASSWORD = os.environ.get("NEO4J_PASSWORD")
@@ -85,6 +86,21 @@ class StoreTests(unittest.TestCase):
         snap, _ = small_lab()
         sync(self.driver, build(snap.doc(watermark=50)))
         self.assertEqual(sync(self.driver, build(snap.doc(watermark=10)))["status"], "older_snapshot_ignored")
+
+    def test_vulnerability_layer_is_stored_and_a_new_module7_run_resyncs(self):
+        from graph.store import sync
+
+        def model(generated_at):
+            m = build(small_lab()[0].doc())
+            attach_vulnerabilities(m, vuln_evidence(m, graph_snapshot(m)["snapshot_id"], generated_at))
+            return m
+
+        self.assertEqual(sync(self.driver, model("t1"))["status"], "synced")
+        self.assertEqual(self.count("MATCH (:Service)-[r:AFFECTED_BY]->(:Vulnerability {cve:'CVE-2021-23017'}) "
+                                    "WHERE r.in_graph RETURN count(r)"), 1)
+        self.assertEqual(self.count("MATCH (v:Vulnerability) RETURN v.cvss_base_score"), 7.7)
+        self.assertEqual(sync(self.driver, model("t1"))["status"], "unchanged")
+        self.assertEqual(sync(self.driver, model("t2"))["status"], "synced")  # same topology, new CVE data
 
 
 @unittest.skipUnless(HAVE_NETWORKX, "networkx not installed")

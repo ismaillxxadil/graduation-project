@@ -1,0 +1,951 @@
+{
+  "snapshot_id": "abba9058b4e893c1243ffc0e3f25110eb0f0de8333d0f77c1909b31e08151c04",
+  "nodes": {
+    "truth": 11,
+    "detected": 11,
+    "coverage": 1.0,
+    "missed": [],
+    "twin_internal_assets": 16,
+    "twin_ghost_assets": 5,
+    "assets_matching_a_real_node": 1.0,
+    "assets_per_node": {
+      "dhcp1": 2,
+      "r1": 5
+    }
+  },
+  "hostnames": {
+    "named_assets": 7,
+    "correct": 7,
+    "items": [
+      {
+        "node": "pc1",
+        "name": "pc1",
+        "correct": true
+      },
+      {
+        "node": "app1",
+        "name": "app.enterprise.local",
+        "correct": true
+      },
+      {
+        "node": "iot1",
+        "name": "iot1.local",
+        "correct": true
+      },
+      {
+        "node": "files1",
+        "name": "files1",
+        "correct": true
+      },
+      {
+        "node": "web1",
+        "name": "frontend.enterprise.local",
+        "correct": true
+      },
+      {
+        "node": "db1",
+        "name": "db.enterprise.local",
+        "correct": true
+      },
+      {
+        "node": "iot2",
+        "name": "iot2.local",
+        "correct": true
+      }
+    ],
+    "nodes_with_a_name": 7
+  },
+  "os": {
+    "assets": 11,
+    "labelled": 6,
+    "family_correct_of_labelled": 6,
+    "version_labelled": 2,
+    "version_correct": 2,
+    "misclassified": 0,
+    "nodes_family_correct": 6,
+    "nodes_version_correct": 2,
+    "items": [
+      {
+        "node": "pc1",
+        "ip": "10.10.10.140",
+        "twin": "Linux",
+        "family": "correct",
+        "version": "unknown"
+      },
+      {
+        "node": "app1",
+        "ip": "10.10.25.30",
+        "twin": "Linux",
+        "family": "correct",
+        "version": "unknown"
+      },
+      {
+        "node": "iot1",
+        "ip": "10.10.40.147",
+        "twin": "Linux 6.18",
+        "family": "correct",
+        "version": "correct"
+      },
+      {
+        "node": "files1",
+        "ip": "10.10.35.40",
+        "twin": "unknown",
+        "family": "unknown",
+        "version": "unknown"
+      },
+      {
+        "node": "dhcp1",
+        "ip": "10.10.40.2",
+        "twin": "unknown",
+        "family": "unknown",
+        "version": "unknown"
+      },
+      {
+        "node": "web1",
+        "ip": "10.10.20.20",
+        "twin": "Linux",
+        "family": "correct",
+        "version": "unknown"
+      },
+      {
+        "node": "dhcp1",
+        "ip": "10.10.10.2",
+        "twin": "unknown",
+        "family": "unknown",
+        "version": "unknown"
+      },
+      {
+        "node": "srv1",
+        "ip": "10.10.35.10",
+        "twin": "unknown",
+        "family": "unknown",
+        "version": "unknown"
+      },
+      {
+        "node": "db1",
+        "ip": "10.10.30.10",
+        "twin": "unknown",
+        "family": "unknown",
+        "version": "unknown"
+      },
+      {
+        "node": "iot2",
+        "ip": "10.10.40.133",
+        "twin": "Linux 6.18",
+        "family": "correct",
+        "version": "correct"
+      },
+      {
+        "node": "pc2",
+        "ip": "10.10.10.126",
+        "twin": "Linux",
+        "family": "correct",
+        "version": "unknown"
+      }
+    ]
+  },
+  "services": {
+    "recall": 0.45,
+    "precision": 1.0,
+    "hits": 9,
+    "truth": 20,
+    "found": 9,
+    "missed": [
+      [
+        "dhcp1",
+        53,
+        "tcp"
+      ],
+      [
+        "files1",
+        139,
+        "tcp"
+      ],
+      [
+        "iot1",
+        1900,
+        "udp"
+      ],
+      [
+        "iot1",
+        5353,
+        "udp"
+      ],
+      [
+        "iot1",
+        45142,
+        "udp"
+      ],
+      [
+        "iot2",
+        1900,
+        "udp"
+      ],
+      [
+        "iot2",
+        5353,
+        "udp"
+      ],
+      [
+        "iot2",
+        37328,
+        "udp"
+      ],
+      [
+        "r1",
+        2601,
+        "tcp"
+      ],
+      [
+        "r1",
+        2616,
+        "tcp"
+      ],
+      [
+        "r1",
+        2623,
+        "tcp"
+      ]
+    ],
+    "extra": [],
+    "used_by_traffic": {
+      "recall": 1.0,
+      "precision": 1.0,
+      "hits": 5,
+      "truth": 5,
+      "found": 5,
+      "missed": []
+    }
+  },
+  "traffic": {
+    "run_id": "R20261213T225355Z-s1",
+    "actions": 59,
+    "as_expected": 59,
+    "zeek_expected": 115,
+    "zeek_seen": 115,
+    "zeek_detection_rate": 1.0,
+    "leaks": 0,
+    "misses": []
+  },
+  "edges": {
+    "allowed_flows": {
+      "recall": 1.0,
+      "precision": 1.0,
+      "hits": 8,
+      "truth": 8,
+      "found": 8,
+      "missed": []
+    },
+    "blocked_attempts": {
+      "recall": 1.0,
+      "precision": 1.0,
+      "hits": 3,
+      "truth": 3,
+      "found": 3,
+      "missed": []
+    },
+    "blocked_shown_as_working": []
+  },
+  "software": {
+    "items": [
+      {
+        "ip": "10.10.35.10",
+        "port": 22,
+        "truth": "openssh 9.0p1",
+        "twin": "OpenSSH 9.0",
+        "version": "prefix"
+      },
+      {
+        "ip": "10.10.35.40",
+        "port": 445,
+        "truth": "samba 4.15.13",
+        "twin": null,
+        "version": "missing"
+      },
+      {
+        "ip": "10.10.10.2",
+        "port": 53,
+        "truth": "dnsmasq 2.86",
+        "twin": null,
+        "version": "missing"
+      },
+      {
+        "ip": "10.10.20.20",
+        "port": 80,
+        "truth": "nginx 1.20.0",
+        "twin": "nginx 1.20.0",
+        "version": "exact"
+      },
+      {
+        "ip": "10.10.30.10",
+        "port": 5432,
+        "truth": "postgresql 15.4",
+        "twin": "PostgreSQL 15.4",
+        "version": "exact"
+      },
+      {
+        "ip": "10.10.25.30",
+        "port": 3000,
+        "truth": "express 4.17.1",
+        "twin": "Express",
+        "version": "missing"
+      }
+    ],
+    "exact": 2,
+    "prefix": 1,
+    "wrong": 0,
+    "missing": 3
+  },
+  "cves": {
+    "passive_vs_audit": {
+      "recall": 0.6078,
+      "precision": 1.0,
+      "hits": 124,
+      "truth": 204,
+      "found": 124
+    },
+    "on_services_with_a_seen_version": {
+      "recall": 0.8267,
+      "precision": 1.0,
+      "hits": 124,
+      "truth": 150,
+      "found": 124
+    },
+    "possible_vs_audit": {
+      "recall": 0.0637,
+      "precision": 0.065,
+      "hits": 13,
+      "truth": 204,
+      "found": 200
+    },
+    "false_positives": [],
+    "audit_by_ip": {
+      "10.10.10.2": 12,
+      "10.10.20.20": 33,
+      "10.10.25.30": 25,
+      "10.10.30.10": 56,
+      "10.10.35.10": 33,
+      "10.10.35.40": 17,
+      "10.10.40.133": 14,
+      "10.10.40.147": 14
+    },
+    "passive_by_ip": {
+      "10.10.20.20": 33,
+      "10.10.30.10": 56,
+      "10.10.35.10": 33,
+      "10.10.40.133": 1,
+      "10.10.40.147": 1
+    }
+  },
+  "paths": [
+    {
+      "mode": "worst_case",
+      "step": "pc1 -> frontend.enterprise.local:80",
+      "kind": "exploit_remote",
+      "cve": "CVE-2021-23017",
+      "assumption": null,
+      "reach_real": true,
+      "cve_real": true
+    },
+    {
+      "mode": "worst_case",
+      "step": "frontend.enterprise.local -> app.enterprise.local:3000",
+      "kind": "exploit_remote",
+      "cve": "CVE-2014-3744",
+      "assumption": "inferred_platform:Express",
+      "reach_real": true,
+      "cve_real": false
+    },
+    {
+      "mode": "worst_case",
+      "step": "app.enterprise.local -> db.enterprise.local:5432",
+      "kind": "exploit_remote",
+      "cve": "CVE-2026-6464",
+      "assumption": null,
+      "reach_real": true,
+      "cve_real": true
+    },
+    {
+      "mode": "worst_case",
+      "step": "app.enterprise.local -> db.enterprise.local:5432",
+      "kind": "valid_account",
+      "cve": null,
+      "assumption": null,
+      "reach_real": true,
+      "cve_real": null
+    }
+  ],
+  "throughput": {
+    "walks": 400000,
+    "seconds": 24.01,
+    "walks_per_second": 16661,
+    "cores": 1,
+    "notline_table1": {
+      "iterations": 100000,
+      "seconds": 12.1,
+      "per_second": 8264,
+      "cores": 16
+    }
+  },
+  "readiness": {
+    "completeness": 0.9888,
+    "discovered": 16,
+    "estimated_total": 16.2,
+    "fit": {
+      "alpha1": 8.31,
+      "alpha2": 7.872,
+      "beta1": 10000.0,
+      "beta2": 2511.8864,
+      "points": 17,
+      "r2": 0.8663,
+      "unit": "days"
+    },
+    "last_discovery_age_h": 2.03,
+    "observed_days": 0.085,
+    "status": "converged",
+    "tau": 0.95
+  },
+  "remediation": {
+    "observed": {
+      "baseline": {
+        "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+          "aggregate_risk": {
+            "maxpriv": 4.7417,
+            "maxprob": 4.6162,
+            "random": 4.2275,
+            "stealth": 4.2044
+          },
+          "ci95": {
+            "maxpriv": [
+              0.0,
+              0.000192
+            ],
+            "maxprob": [
+              0.0,
+              0.000192
+            ],
+            "random": [
+              0.0,
+              0.000192
+            ],
+            "stealth": [
+              0.0,
+              0.000192
+            ]
+          },
+          "success_rate": {
+            "maxpriv": 0.0,
+            "maxprob": 0.0,
+            "random": 0.0,
+            "stealth": 0.0
+          }
+        }
+      },
+      "combined": [
+        {
+          "asset_ids": [
+            "ca6f28e76d05d429b5f65349b1439906cfa805dfd9606d0cc0b3fd59929020fa",
+            "36dbf6a7175232a59284ae6f68e010a9d51f18df2b2b0236936adbade7ff82c6"
+          ],
+          "harden": [
+            "10.10.35.10",
+            "files1"
+          ],
+          "reduction": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk_cut": 0.6308,
+              "success_rate_cut": null,
+              "worst_aggregate_risk": [
+                4.7417,
+                1.7508
+              ],
+              "worst_success_rate": [
+                0.0,
+                0.0
+              ]
+            }
+          },
+          "result": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk": {
+                "maxpriv": 1.7508,
+                "maxprob": 1.7142,
+                "random": 1.737,
+                "stealth": 1.6794
+              },
+              "ci95": {
+                "maxpriv": [
+                  0.0,
+                  0.000768
+                ],
+                "maxprob": [
+                  0.0,
+                  0.000768
+                ],
+                "random": [
+                  0.0,
+                  0.000768
+                ],
+                "stealth": [
+                  0.0,
+                  0.000768
+                ]
+              },
+              "success_rate": {
+                "maxpriv": 0.0,
+                "maxprob": 0.0,
+                "random": 0.0,
+                "stealth": 0.0
+              }
+            }
+          }
+        },
+        {
+          "asset_ids": [
+            "ca6f28e76d05d429b5f65349b1439906cfa805dfd9606d0cc0b3fd59929020fa",
+            "36dbf6a7175232a59284ae6f68e010a9d51f18df2b2b0236936adbade7ff82c6",
+            "7ef286c30d9f22a31077fca2a7168cb6619fa894560b03d910113bd9a43029a1"
+          ],
+          "harden": [
+            "10.10.35.10",
+            "files1",
+            "frontend.enterprise.local"
+          ],
+          "reduction": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk_cut": 1.0,
+              "success_rate_cut": null,
+              "worst_aggregate_risk": [
+                4.7417,
+                0
+              ],
+              "worst_success_rate": [
+                0.0,
+                0.0
+              ]
+            }
+          },
+          "result": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk": {
+                "maxpriv": 0,
+                "maxprob": 0,
+                "random": 0,
+                "stealth": 0
+              },
+              "ci95": {
+                "maxpriv": [
+                  0.0,
+                  0.000768
+                ],
+                "maxprob": [
+                  0.0,
+                  0.000768
+                ],
+                "random": [
+                  0.0,
+                  0.000768
+                ],
+                "stealth": [
+                  0.0,
+                  0.000768
+                ]
+              },
+              "success_rate": {
+                "maxpriv": 0.0,
+                "maxprob": 0.0,
+                "random": 0.0,
+                "stealth": 0.0
+              }
+            }
+          }
+        }
+      ],
+      "iterations": 5000,
+      "single": [
+        {
+          "asset_ids": [
+            "ca6f28e76d05d429b5f65349b1439906cfa805dfd9606d0cc0b3fd59929020fa"
+          ],
+          "harden": [
+            "10.10.35.10"
+          ],
+          "reduction": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk_cut": 0.403,
+              "success_rate_cut": null,
+              "worst_aggregate_risk": [
+                4.7417,
+                2.8306
+              ],
+              "worst_success_rate": [
+                0.0,
+                0.0
+              ]
+            }
+          },
+          "result": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk": {
+                "maxpriv": 2.8306,
+                "maxprob": 2.706,
+                "random": 2.7728,
+                "stealth": 2.8136
+              },
+              "ci95": {
+                "maxpriv": [
+                  0.0,
+                  0.000768
+                ],
+                "maxprob": [
+                  0.0,
+                  0.000768
+                ],
+                "random": [
+                  0.0,
+                  0.000768
+                ],
+                "stealth": [
+                  0.0,
+                  0.000768
+                ]
+              },
+              "success_rate": {
+                "maxpriv": 0.0,
+                "maxprob": 0.0,
+                "random": 0.0,
+                "stealth": 0.0
+              }
+            }
+          }
+        },
+        {
+          "asset_ids": [
+            "36dbf6a7175232a59284ae6f68e010a9d51f18df2b2b0236936adbade7ff82c6"
+          ],
+          "harden": [
+            "files1"
+          ],
+          "reduction": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk_cut": 0.1148,
+              "success_rate_cut": null,
+              "worst_aggregate_risk": [
+                4.7417,
+                4.1972
+              ],
+              "worst_success_rate": [
+                0.0,
+                0.0
+              ]
+            }
+          },
+          "result": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk": {
+                "maxpriv": 4.1972,
+                "maxprob": 4.1332,
+                "random": 3.7116,
+                "stealth": 3.5942
+              },
+              "ci95": {
+                "maxpriv": [
+                  0.0,
+                  0.000768
+                ],
+                "maxprob": [
+                  0.0,
+                  0.000768
+                ],
+                "random": [
+                  0.0,
+                  0.000768
+                ],
+                "stealth": [
+                  0.0,
+                  0.000768
+                ]
+              },
+              "success_rate": {
+                "maxpriv": 0.0,
+                "maxprob": 0.0,
+                "random": 0.0,
+                "stealth": 0.0
+              }
+            }
+          }
+        },
+        {
+          "asset_ids": [
+            "7ef286c30d9f22a31077fca2a7168cb6619fa894560b03d910113bd9a43029a1"
+          ],
+          "harden": [
+            "frontend.enterprise.local"
+          ],
+          "reduction": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk_cut": 0.067,
+              "success_rate_cut": null,
+              "worst_aggregate_risk": [
+                4.7417,
+                4.424
+              ],
+              "worst_success_rate": [
+                0.0,
+                0.0
+              ]
+            }
+          },
+          "result": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk": {
+                "maxpriv": 4.424,
+                "maxprob": 4.3728,
+                "random": 4.0152,
+                "stealth": 4.048
+              },
+              "ci95": {
+                "maxpriv": [
+                  0.0,
+                  0.000768
+                ],
+                "maxprob": [
+                  0.0,
+                  0.000768
+                ],
+                "random": [
+                  0.0,
+                  0.000768
+                ],
+                "stealth": [
+                  0.0,
+                  0.000768
+                ]
+              },
+              "success_rate": {
+                "maxpriv": 0.0,
+                "maxprob": 0.0,
+                "random": 0.0,
+                "stealth": 0.0
+              }
+            }
+          }
+        }
+      ],
+      "status": "computed"
+    },
+    "worst_case": {
+      "baseline": {
+        "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+          "aggregate_risk": {
+            "maxpriv": 5.0269,
+            "maxprob": 4.8874,
+            "random": 4.4176,
+            "stealth": 4.3341
+          },
+          "ci95": {
+            "maxpriv": [
+              0.028927,
+              0.033753
+            ],
+            "maxprob": [
+              0.026523,
+              0.031158
+            ],
+            "random": [
+              0.021299,
+              0.025484
+            ],
+            "stealth": [
+              0.083663,
+              0.091496
+            ]
+          },
+          "success_rate": {
+            "maxpriv": 0.0312,
+            "maxprob": 0.0288,
+            "random": 0.0233,
+            "stealth": 0.0875
+          }
+        }
+      },
+      "combined": [
+        {
+          "asset_ids": [
+            "7ef286c30d9f22a31077fca2a7168cb6619fa894560b03d910113bd9a43029a1",
+            "1d370be5153bfc2db4e5422399958ad08f01b051d1f706460d43ef086551b97e"
+          ],
+          "harden": [
+            "frontend.enterprise.local",
+            "app.enterprise.local"
+          ],
+          "reduction": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk_cut": 0.1199,
+              "success_rate_cut": 1.0,
+              "worst_aggregate_risk": [
+                5.0269,
+                4.424
+              ],
+              "worst_success_rate": [
+                0.0875,
+                0.0
+              ]
+            }
+          },
+          "result": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk": {
+                "maxpriv": 4.424,
+                "maxprob": 4.3728,
+                "random": 4.0152,
+                "stealth": 4.048
+              },
+              "ci95": {
+                "maxpriv": [
+                  0.0,
+                  0.000768
+                ],
+                "maxprob": [
+                  0.0,
+                  0.000768
+                ],
+                "random": [
+                  0.0,
+                  0.000768
+                ],
+                "stealth": [
+                  0.0,
+                  0.000768
+                ]
+              },
+              "success_rate": {
+                "maxpriv": 0.0,
+                "maxprob": 0.0,
+                "random": 0.0,
+                "stealth": 0.0
+              }
+            }
+          }
+        }
+      ],
+      "iterations": 5000,
+      "single": [
+        {
+          "asset_ids": [
+            "7ef286c30d9f22a31077fca2a7168cb6619fa894560b03d910113bd9a43029a1"
+          ],
+          "harden": [
+            "frontend.enterprise.local"
+          ],
+          "reduction": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk_cut": 0.1199,
+              "success_rate_cut": 1.0,
+              "worst_aggregate_risk": [
+                5.0269,
+                4.424
+              ],
+              "worst_success_rate": [
+                0.0875,
+                0.0
+              ]
+            }
+          },
+          "result": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk": {
+                "maxpriv": 4.424,
+                "maxprob": 4.3728,
+                "random": 4.0152,
+                "stealth": 4.048
+              },
+              "ci95": {
+                "maxpriv": [
+                  0.0,
+                  0.000768
+                ],
+                "maxprob": [
+                  0.0,
+                  0.000768
+                ],
+                "random": [
+                  0.0,
+                  0.000768
+                ],
+                "stealth": [
+                  0.0,
+                  0.000768
+                ]
+              },
+              "success_rate": {
+                "maxpriv": 0.0,
+                "maxprob": 0.0,
+                "random": 0.0,
+                "stealth": 0.0
+              }
+            }
+          }
+        },
+        {
+          "asset_ids": [
+            "1d370be5153bfc2db4e5422399958ad08f01b051d1f706460d43ef086551b97e"
+          ],
+          "harden": [
+            "app.enterprise.local"
+          ],
+          "reduction": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk_cut": 0.0425,
+              "success_rate_cut": 1.0,
+              "worst_aggregate_risk": [
+                5.0269,
+                4.8132
+              ],
+              "worst_success_rate": [
+                0.0875,
+                0.0
+              ]
+            }
+          },
+          "result": {
+            "e17c7e01f9cfa79fe6243ac14e5d3275192d266ac9ea96bd06b5a1aa85286622": {
+              "aggregate_risk": {
+                "maxpriv": 4.8132,
+                "maxprob": 4.6728,
+                "random": 4.2418,
+                "stealth": 4.2222
+              },
+              "ci95": {
+                "maxpriv": [
+                  0.0,
+                  0.000768
+                ],
+                "maxprob": [
+                  0.0,
+                  0.000768
+                ],
+                "random": [
+                  0.0,
+                  0.000768
+                ],
+                "stealth": [
+                  0.0,
+                  0.000768
+                ]
+              },
+              "success_rate": {
+                "maxpriv": 0.0,
+                "maxprob": 0.0,
+                "random": 0.0,
+                "stealth": 0.0
+              }
+            }
+          }
+        }
+      ],
+      "status": "computed"
+    }
+  },
+  "generated_at": "2026-12-13T22:58:00Z"
+}

@@ -1,0 +1,238 @@
+{
+  "app1": {
+    "ips": [
+      "10.10.25.30"
+    ],
+    "os": "Alpine Linux v3.18",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "listening": [
+      [
+        3000,
+        "tcp"
+      ]
+    ],
+    "names": [
+      "app.enterprise.local",
+      "app1",
+      "app1.enterprise.local",
+      "app1.local"
+    ]
+  },
+  "db1": {
+    "ips": [
+      "10.10.30.10"
+    ],
+    "os": "Alpine Linux v3.18",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "listening": [
+      [
+        5432,
+        "tcp"
+      ]
+    ],
+    "names": [
+      "db.enterprise.local",
+      "db1",
+      "db1.enterprise.local",
+      "db1.local"
+    ]
+  },
+  "dhcp1": {
+    "ips": [
+      "10.10.10.2",
+      "10.10.20.2",
+      "10.10.40.2"
+    ],
+    "os": "Alpine Linux v3.16",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "listening": [
+      [
+        53,
+        "tcp"
+      ],
+      [
+        53,
+        "udp"
+      ],
+      [
+        67,
+        "udp"
+      ]
+    ],
+    "names": [
+      "dhcp1",
+      "dhcp1.enterprise.local",
+      "dhcp1.local"
+    ]
+  },
+  "files1": {
+    "ips": [
+      "10.10.35.40"
+    ],
+    "os": "Alpine Linux v3.16",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "listening": [
+      [
+        139,
+        "tcp"
+      ],
+      [
+        445,
+        "tcp"
+      ]
+    ],
+    "names": [
+      "files1",
+      "files1.enterprise.local",
+      "files1.local"
+    ]
+  },
+  "iot1": {
+    "ips": [
+      "10.10.40.147"
+    ],
+    "os": "Alpine Linux v3.21",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "listening": [
+      [
+        1900,
+        "udp"
+      ],
+      [
+        5353,
+        "udp"
+      ],
+      [
+        38973,
+        "tcp"
+      ],
+      [
+        45142,
+        "udp"
+      ]
+    ],
+    "names": [
+      "iot1",
+      "iot1.local"
+    ]
+  },
+  "iot2": {
+    "ips": [
+      "10.10.40.133"
+    ],
+    "os": "Alpine Linux v3.21",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "listening": [
+      [
+        1900,
+        "udp"
+      ],
+      [
+        5353,
+        "udp"
+      ],
+      [
+        33127,
+        "tcp"
+      ],
+      [
+        37328,
+        "udp"
+      ]
+    ],
+    "names": [
+      "iot2",
+      "iot2.local"
+    ]
+  },
+  "pc1": {
+    "ips": [
+      "10.10.10.140"
+    ],
+    "os": "Alpine Linux v3.16",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "listening": [],
+    "names": [
+      "pc1",
+      "pc1.local"
+    ]
+  },
+  "pc2": {
+    "ips": [
+      "10.10.10.126"
+    ],
+    "os": "Alpine Linux v3.21",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "listening": [],
+    "names": [
+      "pc2",
+      "pc2.local"
+    ]
+  },
+  "r1": {
+    "ips": [
+      "10.10.10.1",
+      "10.10.20.1",
+      "10.10.25.1",
+      "10.10.35.1",
+      "10.10.30.1"
+    ],
+    "os": "Alpine Linux v3.22",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "listening": [
+      [
+        2601,
+        "tcp"
+      ],
+      [
+        2616,
+        "tcp"
+      ],
+      [
+        2623,
+        "tcp"
+      ]
+    ],
+    "names": [
+      "r1",
+      "r1.local"
+    ]
+  },
+  "srv1": {
+    "ips": [
+      "10.10.35.10"
+    ],
+    "os": "Alpine Linux v3.16",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "listening": [
+      [
+        22,
+        "tcp"
+      ]
+    ],
+    "names": [
+      "srv1",
+      "srv1.enterprise.local",
+      "srv1.local"
+    ]
+  },
+  "web1": {
+    "ips": [
+      "10.10.20.20"
+    ],
+    "os": "Alpine Linux v3.13",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "listening": [
+      [
+        80,
+        "tcp"
+      ]
+    ],
+    "names": [
+      "frontend.enterprise.local",
+      "web1",
+      "web1.enterprise.local",
+      "web1.local"
+    ]
+  }
+}

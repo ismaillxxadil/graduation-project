@@ -1,0 +1,78 @@
+{
+  "scenario": {
+    "entry": [
+      "192.168.10.8"
+    ],
+    "entry_privilege": "user",
+    "targets": [
+      "192.168.10.3"
+    ]
+  },
+  "auth_protocols": [
+    "ssh",
+    "smb",
+    "rdp",
+    "telnet",
+    "ftp",
+    "postgresql",
+    "mysql",
+    "ldap",
+    "winrm",
+    "vnc"
+  ],
+  "credential_probability": 0.5,
+  "possible_factor": 0.5,
+  "priv_level": {
+    "kerberos": 5,
+    "ldap": 5,
+    "postgresql": 5,
+    "mysql": 5,
+    "ssh": 4,
+    "smb": 4,
+    "rdp": 4,
+    "winrm": 4,
+    "http": 3,
+    "ssl": 3,
+    "dns": 3,
+    "dhcp": 3
+  },
+  "os_priv_level": {
+    "Windows": 3,
+    "Linux": 2,
+    "macOS": 2,
+    "FreeBSD": 2,
+    "OpenBSD": 2,
+    "NetBSD": 2,
+    "Android": 1,
+    "iOS": 1
+  },
+  "priv_level_default": 2,
+  "zone_priv_level": {},
+  "zone_noise": {},
+  "assumptions": {
+    "entry_privilege": "assumed breach of the Win Vista workstation 192.168.10.8, the host CIC-IDS2017 really infected on Thursday (Dropbox download + Metasploit) before scanning the LAN",
+    "exploit_remote_effect": "a remote exploit gives the service account (user), not root",
+    "exploit_local_effect": "a local exploit gives root",
+    "assumed_probability": "CVSS exploitability sub-score scaled to (0,1]; a ranking weight, not a measured success rate",
+    "credential_probability": "a client whose login the server accepted (NTLM success, SSH auth_success) holds a reusable credential, found with this probability",
+    "zone_peer": "assets in the same zone pass the same firewall rules",
+    "same_zone": "assets in the same zone reach each other without a firewall",
+    "priv_level": "NotLine PrivLevel 1..5: the highest of the node's service levels and its OS level (OS from passive fingerprinting, Module 6); the default when neither is known",
+    "noise": "Noise(v) per zone, 1.0 when not set",
+    "worst_case": "--worst-case only: a 'possible' CVE (product seen without a version, or a runtime inferred from the framework, e.g. Express -> Node.js) is treated as present",
+    "possible_factor": "--worst-case only: a 'possible' CVE's probability is the CVSS weight times this factor, because its presence is not proven",
+    "exploit_client": "a client program with a CVE that needs user interaction (AV:N, PR:N, UI:R) is exploited when its host fetches content over its protocol from a server the attacker holds; the user opens it (assumed:user_interaction). CVSS's UI:R weight lowers the probability",
+    "os_protocols": "--worst-case only: an OS CVE (always 'possible', patch level unknown) that is reachable over the network is assumed to be reachable through the OS's own services listed here"
+  },
+  "os_protocols": [
+    "smb",
+    "dce_rpc",
+    "rdp",
+    "ntlm",
+    "gssapi",
+    "krb",
+    "krb_tcp",
+    "ldap",
+    "netbios-ssn"
+  ]
+}

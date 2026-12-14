@@ -43,13 +43,27 @@ def _remote(cvss: dict) -> str | None:
     return "requires_user_interaction" if cvss.get("user_interaction") else None
 
 
+def _client(cvss: dict) -> bool:
+    """A flaw in client software the victim triggers by fetching attacker content (MulVAL's client exploit)."""
+    return (cvss["attack_vector"] == "network" and cvss["privileges_required"] == "none"
+            and bool(cvss.get("user_interaction")) and _control(cvss))
+
+
 def _local(cvss: dict) -> bool:
     return cvss["attack_vector"] == "local" and cvss["privileges_required"] in ("none", "low") and _control(cvss)
 
 
-def _ranked(records: list[dict]) -> list[dict]:
-    rows = [{"cve": r["cve"], "vector": r["cvss"]["vector"], "p": cvss_probability(r["cvss"])} for r in records]
+def _ranked(records: list[dict], factor: float = 1.0) -> list[dict]:
+    """Best CVE first. A 'possible' CVE (worst case only) is down-weighted by the assumed factor and keeps its label."""
+    rows = [{"cve": r["cve"], "vector": r["cvss"]["vector"],
+             "p": round(cvss_probability(r["cvss"]) * (1.0 if r["applicable"] == "verified" else factor), 4),
+             **({"assumption": r.get("assumption") or "possible"} if r["applicable"] != "verified" else {})}
+            for r in records]
     return sorted(rows, key=lambda row: (-row["p"], row["cve"]))
+
+
+def _basis(best: dict) -> str:
+    return f"cvss_exploitability:{best['cve']}" + (f"*possible_factor:{best['assumption']}" if "assumption" in best else "")
 
 
 def _id(*parts) -> str:
@@ -68,8 +82,10 @@ def _action(kind, src, dst, service, reach, probability, basis, alpha, evidence_
             "cves": list(cves), "evidence_ids": sorted(evidence_ids)}
 
 
-def build_actions(snapshot: dict, model: dict) -> tuple[list[dict], list[dict]]:
-    """Every feasible action in G_t, plus why each service yields none."""
+def build_actions(snapshot: dict, model: dict, worst_case: bool = False) -> tuple[list[dict], list[dict]]:
+    """Every feasible action in G_t, plus why each service yields none.
+    worst_case also uses 'possible' CVEs (unknown version, inferred runtime), labelled and down-weighted."""
+    factor, wanted = model["possible_factor"], ("verified", "possible") if worst_case else ("verified",)
     assets = {a["asset_id"]: a for a in snapshot["assets"]}
     zones = {aid: set(a["zones"]) for aid, a in assets.items()}
     ips = {aid: set(a["ips"]) for aid, a in assets.items()}
@@ -90,40 +106,83 @@ def build_actions(snapshot: dict, model: dict) -> tuple[list[dict], list[dict]]:
         return "same_zone" if zones[src] & zones[svc["asset_id"]] else None
 
     records: dict[str, list[dict]] = {}
+    os_records: dict[str, list[dict]] = {}
     for r in snapshot["vulnerabilities"]:
         records.setdefault(r["target_id"], []).append(r)
+        if r.get("source") == "os_fingerprint" and r["applicable"] in wanted and r.get("cvss"):
+            os_records.setdefault(r["asset_id"], []).append(r)
     targets = {t["target_id"]: t for t in snapshot["vulnerability_layer"].get("targets", [])}
-    auth = set(model["auth_protocols"])
+    auth, os_protocols = set(model["auth_protocols"]), set(model["os_protocols"])
     actions, excluded = [], []
+    for aid, rows in sorted(os_records.items()):
+        local = _ranked([r for r in rows if _local(r["cvss"])], factor)
+        if local:
+            os_svc = {"service_id": f"{aid}:os", "port": None, "transport": None}
+            actions.append(_action("exploit_local", aid, aid, os_svc, None, local[0]["p"], _basis(local[0]),
+                                   0, rows[0]["evidence_ids"], local, level="root"))
     for svc in snapshot["services"]:
         dst = svc["asset_id"]
-        verified = [r for r in records.get(svc["service_id"], []) if r["applicable"] == "verified" and r.get("cvss")]
+        protocols = set((svc.get("application_protocol") or "").split(","))
+        verified = [r for r in records.get(svc["service_id"], []) if r["applicable"] in wanted and r.get("cvss")]
+        # shortcut: an OS's remote CVE is assumed reachable through the OS's own network services
+        # (model os_protocols); NVD does not say which port a kernel or system flaw listens on.
+        verified += [r for r in os_records.get(dst, []) if protocols & os_protocols and _remote(r["cvss"]) is None]
         remote = [r for r in verified if _remote(r["cvss"]) is None]
-        local = _ranked([r for r in verified if _local(r["cvss"])])
+        local = _ranked([r for r in verified if _local(r["cvss"])], factor)
         mine = []
         if local:
-            mine.append(_action("exploit_local", dst, dst, svc, None, local[0]["p"], f"cvss_exploitability:{local[0]['cve']}",
+            mine.append(_action("exploit_local", dst, dst, svc, None, local[0]["p"], _basis(local[0]),
                                 0, svc["evidence_ids"], local, level="root"))
         for src in sorted(assets):
             level = remote and src != dst and reach(src, svc)
             # AV:adjacent needs the same network segment, not just a routed path.
             usable = _ranked([r for r in remote if r["cvss"]["attack_vector"] == "network"
-                              or zones[src] & zones[dst]]) if level else []
+                              or zones[src] & zones[dst]], factor) if level else []
             if usable:
                 edge = observed.get((src, dst, svc["port"], svc["transport"]), {})
                 mine.append(_action("exploit_remote", src, dst, svc, level, usable[0]["p"],
-                                    f"cvss_exploitability:{usable[0]['cve']}", edge.get("flows_per_hour", 0),
+                                    _basis(usable[0]), edge.get("flows_per_hour", 0),
                                     edge.get("evidence_ids", []), usable))
-        protocols = set((svc.get("application_protocol") or "").split(","))
-        for (src, target, port, transport), edge in sorted(observed.items()):
-            if (target, port, transport) == (dst, svc["port"], svc["transport"]) and protocols & auth:
+        # ICMP edges have no port (None), so sort on the text form: the order only needs to be stable.
+        for (src, target, port, transport), edge in sorted(observed.items(), key=lambda item: repr(item[0])):
+            # Only a login the server accepted (NTLM success, SSH auth_success) proves a credential;
+            # a reply on an auth port is just as likely a scanner.
+            if ((target, port, transport) == (dst, svc["port"], svc["transport"]) and protocols & auth
+                    and edge.get("login_evidence_ids")):
                 mine.append(_action("valid_account", src, dst, svc, "observed", model["credential_probability"],
-                                    "assumed:credential_probability", edge["flows_per_hour"], edge["evidence_ids"]))
+                                    "assumed:credential_probability", edge["flows_per_hour"],
+                                    edge["evidence_ids"] + edge["login_evidence_ids"]))
         actions += mine
         if not mine:
             excluded.append({"service_id": svc["service_id"], "asset_id": dst, "port": svc["port"],
                              **_why(targets.get(svc["service_id"]), records.get(svc["service_id"], []), verified, remote)})
+    actions += _client_actions(snapshot, records, wanted, factor)
     return sorted(actions, key=lambda a: a["action_id"]), excluded
+
+
+def _client_actions(snapshot: dict, records: dict, wanted: tuple, factor: float) -> list[dict]:
+    """exploit_client: the victim's client program fetched from a server the attacker holds (watering hole).
+    Needs an observed victim -> server edge on the client's protocol, and a user who opens the content."""
+    services = {(s["asset_id"], s["port"], s["transport"]): s for s in snapshot["services"]}
+    out = []
+    for target_id, rows in sorted(records.items()):
+        if rows[0].get("source") != "client_software":
+            continue
+        usable = _ranked([r for r in rows if r["applicable"] in wanted and r.get("cvss") and _client(r["cvss"])], factor)
+        victim, protocol = rows[0]["asset_id"], rows[0].get("protocol")
+        for edge in snapshot["observed_edges"]:
+            svc = services.get((edge["target"], edge["port"], edge["transport"]))
+            if not usable or edge["source"] != victim or not svc or edge["target"] == victim \
+                    or protocol not in (svc.get("application_protocol") or "").split(","):
+                continue
+            action = _action("exploit_client", edge["target"], victim, {**svc, "service_id": target_id},
+                             None, usable[0]["p"], _basis(usable[0]) + "*assumed:user_interaction",
+                             edge["flows_per_hour"], edge["evidence_ids"], usable)
+            action["action_id"] = _id("exploit_client", edge["target"], victim, target_id, svc["service_id"])
+            action["prerequisites"][1] = {"type": "reach", "source": victim, "target": edge["target"],
+                                          "port": svc["port"], "transport": svc["transport"], "evidence": "observed"}
+            out.append(action)
+    return out
 
 
 def _why(target: dict | None, records: list[dict], verified: list[dict], remote: list[dict]) -> dict:
@@ -141,12 +200,14 @@ def _why(target: dict | None, records: list[dict], verified: list[dict], remote:
 
 
 def priv_level(asset: dict, services: list[dict], model: dict) -> tuple[int, str]:
-    """NotLine PrivLevel(v) in 1..5 from the node's role (its services); zone overrides win."""
+    """NotLine PrivLevel(v) in 1..5 from the node's OS and role (its services); zone overrides win."""
     for zone in asset["zones"]:
         if zone in model["zone_priv_level"]:
             return model["zone_priv_level"][zone], f"zone:{zone}"
     levels = [(model["priv_level"][p], p) for s in services
               for p in (s.get("application_protocol") or "").split(",") if p in model["priv_level"]]
+    if asset.get("os") in model["os_priv_level"]:
+        levels.append((model["os_priv_level"][asset["os"]], f'os:{asset["os"]}'))
     return max(levels) if levels else (model["priv_level_default"], "default")
 
 

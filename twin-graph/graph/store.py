@@ -34,11 +34,11 @@ def init_schema(driver, database: str = "neo4j") -> None:
             session.run(statement).consume()
 
 
-def _sync_tx(tx, model: GraphModel, snapshot_id: str, force: bool, fail_after: str | None) -> dict:
+def _sync_tx(tx, model: GraphModel, snapshot_id: str, sync_key: str, force: bool, fail_after: str | None) -> dict:
     state = tx.run("MATCH (s:SyncState {consumer:$c}) RETURN s", c=CONSUMER).single()
     state = dict(state["s"]) if state else {}
     watermark = model.meta["source_change_watermark"]
-    if not force and state.get("snapshot_id") == snapshot_id:
+    if not force and state.get("sync_key") == sync_key:
         return {"status": "unchanged", "seq": state.get("seq"), "watermark": watermark}
     if not force and watermark < state.get("watermark", 0):
         return {"status": "older_snapshot_ignored", "seq": state.get("seq"),
@@ -91,8 +91,8 @@ def _sync_tx(tx, model: GraphModel, snapshot_id: str, force: bool, fail_after: s
         seq=seq, w=watermark, sid=snapshot_id, now=now, counts=json.dumps(counts, sort_keys=True),
     ).consume()
     tx.run(
-        "MERGE (s:SyncState {consumer:$c}) SET s.seq=$seq, s.watermark=$w, s.snapshot_id=$sid, s.synced_at=$now",
-        c=CONSUMER, seq=seq, w=watermark, sid=snapshot_id, now=now,
+        "MERGE (s:SyncState {consumer:$c}) SET s.seq=$seq, s.watermark=$w, s.snapshot_id=$sid, s.sync_key=$key, s.synced_at=$now",
+        c=CONSUMER, seq=seq, w=watermark, sid=snapshot_id, key=sync_key, now=now,
     ).consume()
     return {"status": "synced", "seq": seq, "watermark": watermark, "removed": removed, "counts": counts}
 
@@ -102,5 +102,7 @@ def sync(driver, model: GraphModel, database: str = "neo4j", force: bool = False
     """Apply the whole model in one transaction. A failure rolls everything back,
     including the watermark, so the next run simply retries."""
     snapshot_id = graph_snapshot(model)["snapshot_id"]
+    # A new Module 7 run changes V(v) but not the topology id, and must still be synced.
+    sync_key = f"{snapshot_id}|{model.meta.get('vulnerability_layer', {}).get('generated_at')}"
     with driver.session(database=database) as session:
-        return session.execute_write(_sync_tx, model, snapshot_id, force, fail_after)
+        return session.execute_write(_sync_tx, model, snapshot_id, sync_key, force, fail_after)

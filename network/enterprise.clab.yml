@@ -6,14 +6,13 @@ topology:
 
     r1:
       kind: linux
-      image: quay.io/frrouting/frr:10.7.1
+      image: enterprise-r1:1.0
       binds:
         - r1/daemons:/etc/frr/daemons
         - r1/vtysh.conf:/etc/frr/vtysh.conf
         - r1/frr.conf:/etc/frr/frr.conf
         - r1/firewall.sh:/etc/r1/firewall.sh
       exec:
-        - apk add --no-cache iptables
         - sysctl -w net.ipv4.ip_forward=1
         - vtysh -b
         - sh /etc/r1/firewall.sh
@@ -26,29 +25,29 @@ topology:
 
     probe1:
       kind: linux
-      image: zeek/zeek:7.0.5
+      image: zeek/zeek:9.0.2
       binds:
         - ./probe-logs:/opt/zeek/logs
         - ./config/start-zeek.sh:/start-zeek.sh:ro
+        - ./config/lab.zeek:/lab.zeek:ro
       exec:
-        - ip link set eth1 up
         # archives the previous run's logs, then starts Zeek (see config/start-zeek.sh)
         - sh /start-zeek.sh
 
     probe2:
       kind: linux
-      image: zeek/zeek:7.0.5
+      image: zeek/zeek:9.0.2
       binds:
         - ./probe2-logs:/opt/zeek/logs
         - ./config/start-zeek.sh:/start-zeek.sh:ro
+        - ./config/lab.zeek:/lab.zeek:ro
       exec:
-        - ip link set eth1 up
         # archives the previous run's logs, then starts Zeek (see config/start-zeek.sh)
         - sh /start-zeek.sh
 
     dhcp1:
       kind: linux
-      image: alpine:3.21.3
+      image: enterprise-node:2.0
       exec:
         - ip addr add 10.10.20.2/24 dev eth1
         - ip addr add 10.10.10.2/24 dev eth2
@@ -56,11 +55,15 @@ topology:
         - ip link set eth1 up
         - ip link set eth2 up
         - ip link set eth3 up
-        - sh -c 'nohup sh -c "apk add --no-cache dnsmasq && exec dnsmasq
+        - sh -c 'nohup sh -c "exec dnsmasq
           --no-daemon -i eth1 -i eth2 -i eth3
-          --address=/frontend.enterprise.local/10.10.20.20
-          --address=/app.enterprise.local/10.10.25.30
-          --address=/db.enterprise.local/10.10.30.10
+          --no-resolv --no-hosts --domain=enterprise.local --local=/enterprise.local/
+          --host-record=dhcp1,dhcp1.enterprise.local,10.10.10.2
+          --host-record=srv1,srv1.enterprise.local,10.10.35.10
+          --host-record=files1,files1.enterprise.local,10.10.35.40
+          --host-record=web1,web1.enterprise.local,frontend.enterprise.local,10.10.20.20
+          --host-record=app1,app1.enterprise.local,app.enterprise.local,10.10.25.30
+          --host-record=db1,db1.enterprise.local,db.enterprise.local,10.10.30.10
           --dhcp-range=interface:eth1,10.10.20.100,10.10.20.150,255.255.255.0,24h
           --dhcp-range=interface:eth2,10.10.10.100,10.10.10.150,255.255.255.0,24h
           --dhcp-range=interface:eth3,10.10.40.100,10.10.40.150,255.255.255.0,12h
@@ -75,7 +78,7 @@ topology:
       exec:
         - ip link set eth1 up
         - ip route del default dev eth0
-        - sh -c 'udhcpc -q -t 3 -T 5 -i eth1 >/var/log/udhcpc.log 2>&1 &'
+        - sh -c 'udhcpc -q -t 3 -T 5 -x hostname:$(hostname) -i eth1 >/var/log/udhcpc.log 2>&1 &'
 
     iot2:
       kind: linux
@@ -83,16 +86,15 @@ topology:
       exec:
         - ip link set eth1 up
         - ip route del default dev eth0
-        - sh -c 'udhcpc -q -t 3 -T 5 -i eth1 >/var/log/udhcpc.log 2>&1 &'
+        - sh -c 'udhcpc -q -t 3 -T 5 -x hostname:$(hostname) -i eth1 >/var/log/udhcpc.log 2>&1 &'
 
     pc1:
       kind: linux
-      image: alpine:3.21.3
+      image: enterprise-node:2.0
       exec:
-        - apk add --no-cache openssh-client samba-client
         - ip link set eth1 up
         - ip route del default dev eth0
-        - sh -c 'udhcpc -i eth1 >/var/log/udhcpc.log 2>&1 &'
+        - sh -c 'udhcpc -x hostname:$(hostname) -i eth1 >/var/log/udhcpc.log 2>&1 &'
         - sh -c 'printf "nameserver 10.10.10.2\n" > /etc/resolv.conf'
 
     pc2:
@@ -101,16 +103,16 @@ topology:
       exec:
         - ip link set eth1 up
         - ip route del default dev eth0
-        - sh -c 'udhcpc -i eth1 >/var/log/udhcpc.log 2>&1 &'
+        - sh -c 'udhcpc -x hostname:$(hostname) -i eth1 >/var/log/udhcpc.log 2>&1 &'
         - sh -c 'printf "nameserver 10.10.10.2\n" > /etc/resolv.conf'
 
     srv1:
       kind: linux
-      image: alpine:3.21.3
+      image: enterprise-node:2.0
       exec:
         - ip addr add 10.10.35.10/24 dev eth1
         - ip link set eth1 up
-        - sh -c 'apk add --no-cache openssh && adduser -D labuser && echo
+        - sh -c 'adduser -D labuser && echo
           "labuser:labpassword" | chpasswd && ssh-keygen -A && printf
           "PasswordAuthentication yes\nPermitRootLogin no\n" >>
           /etc/ssh/sshd_config'
@@ -120,11 +122,11 @@ topology:
 
     files1:
       kind: linux
-      image: alpine:3.21.3
+      image: enterprise-node:2.0
       exec:
         - ip addr add 10.10.35.40/24 dev eth1
         - ip link set eth1 up
-        - sh -c 'apk add --no-cache samba && mkdir -p /srv/share && echo
+        - sh -c 'mkdir -p /srv/share && echo
           "Enterprise shared folder" > /srv/share/README.txt && printf
           "[global]\n  workgroup = WORKGROUP\n  server string = Enterprise Samba
           Server\n  security = user\n  map to guest = Bad User\n  server min
@@ -137,7 +139,7 @@ topology:
           --configfile=/etc/samba/smb.conf >/var/log/smbd.log 2>&1 </dev/null &'
     web1:
       kind: linux
-      image: enterprise-web:2.0
+      image: enterprise-web:3.0
       exec:
         - ip addr add 10.10.20.20/24 dev eth1
         - ip link set eth1 up
@@ -145,7 +147,7 @@ topology:
         - ip route replace default via 10.10.20.1
     app1:
       kind: linux
-      image: enterprise-app:1.0
+      image: enterprise-app:2.0
       exec:
         - ip addr add 10.10.25.30/24 dev eth1
         - ip link set eth1 up
@@ -153,9 +155,9 @@ topology:
         - ip route replace default via 10.10.25.1
     db1:
       kind: linux
-      image: postgres:18.0-alpine3.21
+      image: postgres:15.4-alpine
       binds:
-        - ./db1/data:/var/lib/postgresql
+        - ./db1/pg15:/var/lib/postgresql/data
       env:
         POSTGRES_USER: appuser
         POSTGRES_PASSWORD: labpassword

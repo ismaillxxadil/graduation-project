@@ -5,7 +5,8 @@
 # Module 4 has not read yet, first move the previous run's logs into
 # archive/<unix-time>/. Module 4 reads that archive folder too.
 #
-# Used by probe1 and probe2 in enterprise.clab.yml (bind-mounted to /start-zeek.sh).
+# Used by probe1 and probe2 in enterprise.clab.yml (bind-mounted to /start-zeek.sh,
+# next to /lab.zeek).
 set -eu
 
 iface="${ZEEK_IFACE:-eth1}"
@@ -25,8 +26,5 @@ if ls ./*.log >/dev/null 2>&1; then
     mv ./*.log "$dir"/
 fi
 
-# The policy scripts feed SSH banners and HTTP response headers into Zeek's
-# built-in software framework, which writes software.log alongside the base logs.
-zeek -i "$iface" LogAscii::use_json=T \
-    policy/protocols/ssh/software \
-    policy/protocols/http/software >zeek.out 2>&1 &
+# What is logged beyond Zeek's defaults (software, known services, JSON) is in lab.zeek.
+zeek -i "$iface" /lab.zeek >zeek.out 2>&1 &

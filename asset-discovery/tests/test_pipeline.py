@@ -104,9 +104,12 @@ class PipelineTests(unittest.TestCase):
             server_claim_ids = {row["claim_id"] for row in data["software"]
                                 if row["role"] in {"server", "application_server"}}
             self.assertEqual(service_claim_ids, server_claim_ids)
-            self.assertEqual(len(data["evidence"]), len(data["events"]))
-            self.assertEqual({row["event_id"] for row in data["evidence"]},
-                             {row["event_id"] for row in data["events"]})
+            # Every evidence row has its event; only protocol logs that name nothing (e.g. a refused
+            # DNS query) leave no evidence, because they never create or change anything.
+            evidence_events = {row["event_id"] for row in data["evidence"]}
+            self.assertLessEqual(evidence_events, {row["event_id"] for row in data["events"]})
+            self.assertTrue(all(row["event_type"] == "protocol_observation"
+                                for row in data["events"] if row["event_id"] not in evidence_events))
             self.assertTrue(all(row["role"] != "client" or row["port"] is None for row in data["software"]))
             event_probe = {row["event_id"]: row["probe_id"] for row in data["events"]}
             sightings = defaultdict(list)
@@ -218,22 +221,6 @@ class PipelineTests(unittest.TestCase):
                 "SELECT first_seen_us,last_seen_us FROM assets WHERE asset_id=?", (asset,)
             ).fetchone()
             self.assertEqual((first, last), (100, 200))
-            con.close()
-
-    def test_old_state_database_migrates_without_reset(self):
-        with tempfile.TemporaryDirectory() as directory:
-            state = Path(directory) / "module5.db"
-            raw = sqlite3.connect(state)
-            raw.execute("CREATE TABLE interactions(interaction_id TEXT PRIMARY KEY, event_id TEXT UNIQUE)")
-            raw.execute("INSERT INTO interactions VALUES ('old-interaction','old-event')")
-            raw.execute("PRAGMA user_version=1")
-            raw.commit()
-            raw.close()
-            con = connect_state(state)
-            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 4)
-            self.assertEqual(con.execute("SELECT communication_id FROM interactions").fetchone()[0], "old-interaction")
-            columns = {row[1] for row in con.execute("PRAGMA table_info(changes)")}
-            self.assertTrue({"processed_at_us", "entity_version"} <= columns)
             con.close()
 
     def test_lifecycle_maintenance_uses_observation_time_and_is_idempotent(self):

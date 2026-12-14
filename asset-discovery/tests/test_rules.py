@@ -10,7 +10,7 @@ class RuleTests(unittest.TestCase):
             "dst_port": 22, "transport": "tcp", "conn_state": "S0", "resp_pkts": 0,
             "resp_bytes": 0, "service_hints": [],
         })
-        self.assertTrue(result["target_only"])
+        self.assertFalse(result["responder_seen"])
         self.assertFalse(result["service_supported"])
 
     def test_dhcp_request_is_not_assignment(self):
@@ -20,7 +20,6 @@ class RuleTests(unittest.TestCase):
         })
         self.assertEqual(result["requested_ip"], "10.10.20.20")
         self.assertIsNone(result["assigned_ip"])
-        self.assertFalse(result["assigned"])
 
     def test_software_roles_and_versions_are_unchanged(self):
         version = {"major": 1, "minor": 30, "minor2": 7}

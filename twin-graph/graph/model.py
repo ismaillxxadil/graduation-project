@@ -11,6 +11,7 @@ NODE_KEYS = {
     "Software": "claim_id",
     "Zone": "name",
     "Endpoint": "endpoint_id",
+    "Vulnerability": "cve",
 }
 
 # Relationship type -> (source label, target label).
@@ -22,6 +23,7 @@ EDGE_ENDS = {
     "COMMUNICATES_WITH": ("Asset", "Asset"),
     "ATTEMPTED": ("Asset", "Endpoint"),
     "MAY_BE_SAME": ("Asset", "Asset"),
+    "AFFECTED_BY": ("Service", "Vulnerability"),
 }
 
 

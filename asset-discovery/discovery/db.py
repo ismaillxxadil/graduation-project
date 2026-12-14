@@ -9,7 +9,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 VOLUME_COLUMNS = ("orig_bytes", "resp_bytes", "orig_pkts", "resp_pkts", "duration_us")
 
 SCHEMA = """
@@ -61,6 +61,15 @@ CREATE TABLE IF NOT EXISTS addresses (
     UNIQUE(asset_id, scope, ip)
 );
 CREATE INDEX IF NOT EXISTS addresses_lookup ON addresses(scope, ip);
+CREATE TABLE IF NOT EXISTS names (
+    scope TEXT NOT NULL,
+    ip TEXT NOT NULL,
+    hostname TEXT NOT NULL,
+    self_declared INTEGER NOT NULL,
+    first_seen_us INTEGER NOT NULL,
+    last_seen_us INTEGER NOT NULL,
+    PRIMARY KEY(scope, ip, hostname)
+);
 CREATE TABLE IF NOT EXISTS services (
     service_id TEXT PRIMARY KEY,
     asset_id TEXT NOT NULL REFERENCES assets(asset_id),
@@ -156,7 +165,11 @@ def connect_module4(path: str | Path) -> sqlite3.Connection:
 
 
 def connect_state(path: str | Path, read_only: bool = False) -> sqlite3.Connection:
-    """Open or initialize the independent Module 5 state database."""
+    """Open or initialize the independent Module 5 state database.
+
+    The state is derived from Module 4 alone, so an older schema is not migrated: move the
+    file aside and run again, and Module 5 rebuilds it from the observations.
+    """
     path = Path(path)
     if read_only:
         con = sqlite3.connect(_read_only_uri(path), uri=True, timeout=5.0)
@@ -166,100 +179,16 @@ def connect_state(path: str | Path, read_only: bool = False) -> sqlite3.Connecti
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys=ON")
     con.execute("PRAGMA busy_timeout=5000")
-    if read_only:
-        con.execute("PRAGMA query_only=ON")
-        version = con.execute("PRAGMA user_version").fetchone()[0]
-    else:
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("PRAGMA synchronous=FULL")
-        version = con.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, SCHEMA_VERSION):
-            con.close()
-            raise ValueError(f"unsupported Module 5 schema version: {version}")
-        if version == 0:
-            con.executescript(
-                "BEGIN IMMEDIATE;\n" + SCHEMA +
-                f"PRAGMA user_version={SCHEMA_VERSION};\nCOMMIT;"
-            )
-        elif version == 3:
-            con.execute("BEGIN IMMEDIATE")
-            try:
-                _add_volume_columns(con)
-                con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-            except BaseException:
-                con.execute("ROLLBACK")
-                raise
-            else:
-                con.execute("COMMIT")
-        elif version in (1, 2):
-            con.execute("BEGIN IMMEDIATE")
-            try:
-                _add_volume_columns(con)
-                if version == 1:
-                    columns = {row[1] for row in con.execute("PRAGMA table_info(interactions)")}
-                    if "communication_id" not in columns:
-                        con.execute("ALTER TABLE interactions ADD COLUMN communication_id TEXT")
-                    con.execute("UPDATE interactions SET communication_id=interaction_id WHERE communication_id IS NULL")
-                tables = {row[0] for row in con.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                )}
-                if "changes" not in tables:
-                    con.execute(
-                        "CREATE TABLE changes ("
-                        "change_id INTEGER PRIMARY KEY AUTOINCREMENT,"
-                        "entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,"
-                        "event_id TEXT NOT NULL REFERENCES events(event_id),"
-                        "action TEXT NOT NULL, observed_at_us INTEGER NOT NULL,"
-                        "processed_at_us INTEGER, entity_version INTEGER,"
-                        "payload_json TEXT NOT NULL,"
-                        "UNIQUE(entity_type, entity_id, event_id, action))"
-                    )
-                columns = {row[1] for row in con.execute("PRAGMA table_info(changes)")}
-                if "processed_at_us" not in columns:
-                    con.execute("ALTER TABLE changes ADD COLUMN processed_at_us INTEGER")
-                if "entity_version" not in columns:
-                    con.execute("ALTER TABLE changes ADD COLUMN entity_version INTEGER")
-                versions = {}
-                for row in con.execute(
-                    "SELECT change_id,entity_type,entity_id,observed_at_us FROM changes ORDER BY change_id"
-                ):
-                    key = (row[1], row[2])
-                    versions[key] = versions.get(key, 0) + 1
-                    con.execute(
-                        "UPDATE changes SET processed_at_us=?,entity_version=? WHERE change_id=?",
-                        (row[3], versions[key], row[0]),
-                    )
-                con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-            except BaseException:
-                con.execute("ROLLBACK")
-                raise
-            else:
-                con.execute("COMMIT")
-    if read_only and version not in (1, 2, 3, SCHEMA_VERSION):
+    for pragma in ["query_only=ON"] if read_only else ["journal_mode=WAL", "synchronous=FULL"]:
+        con.execute(f"PRAGMA {pragma}")
+    version = con.execute("PRAGMA user_version").fetchone()[0]
+    if version == 0 and not read_only:
+        con.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA}PRAGMA user_version={SCHEMA_VERSION};\nCOMMIT;")
+    elif version != SCHEMA_VERSION:
         con.close()
-        raise ValueError(f"unsupported Module 5 schema version: {version}")
+        raise ValueError(f"{path} has Module 5 schema v{version}, this code needs v{SCHEMA_VERSION}: "
+                         "move the file aside and run again to rebuild it from Module 4")
     return con
-
-
-def _add_volume_columns(con: sqlite3.Connection) -> None:
-    """Schema v4: copy edge weights onto interactions and backfill them from stored events."""
-    columns = {row[1] for row in con.execute("PRAGMA table_info(interactions)")}
-    for column in VOLUME_COLUMNS:
-        if column not in columns:
-            con.execute(f"ALTER TABLE interactions ADD COLUMN {column} INTEGER")
-    tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if "events" not in tables:
-        return
-    con.execute(
-        "UPDATE interactions SET "
-        "orig_bytes=(SELECT json_extract(e.data_json,'$.orig_bytes') FROM events e WHERE e.event_id=interactions.event_id),"
-        "resp_bytes=(SELECT json_extract(e.data_json,'$.resp_bytes') FROM events e WHERE e.event_id=interactions.event_id),"
-        "orig_pkts=(SELECT json_extract(e.data_json,'$.orig_pkts') FROM events e WHERE e.event_id=interactions.event_id),"
-        "resp_pkts=(SELECT json_extract(e.data_json,'$.resp_pkts') FROM events e WHERE e.event_id=interactions.event_id),"
-        "duration_us=(SELECT CAST(ROUND(json_extract(e.data_json,'$.duration_seconds')*1000000) AS INTEGER) "
-        "FROM events e WHERE e.event_id=interactions.event_id) "
-        "WHERE EXISTS (SELECT 1 FROM events e WHERE e.event_id=interactions.event_id AND json_valid(e.data_json))"
-    )
 
 
 @contextmanager

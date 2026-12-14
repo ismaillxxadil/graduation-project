@@ -44,12 +44,12 @@ class Snap:
                               "first_seen_us": T0, "last_seen_us": T0})
         return service_id
 
-    def software(self, asset_id, ip, port, name, version, role="server"):
+    def software(self, asset_id, ip, port, name, version, role="server", seen=(T0, T0)):
         claim_id = f"sw-{ip}-{port}-{name}-{len(self.claims)}"
         self.claims.append({"claim_id": claim_id, "asset_id": asset_id, "ip": ip, "port": port, "role": role,
                               "software_type": "HTTP::SERVER", "name": name, "version": version,
                               "unparsed_version": f"{name}/x", "attribution": "server_fingerprint",
-                              "first_seen_us": T0, "last_seen_us": T0})
+                              "first_seen_us": seen[0], "last_seen_us": seen[1]})
         return claim_id
 
     def flow(self, src, dst, src_ip, dst_ip, port, seen=T0, probe="probe1", answered=True, comm=None,

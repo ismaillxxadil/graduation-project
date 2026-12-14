@@ -7,24 +7,26 @@ import time
 from datetime import datetime, timezone
 
 from .db import (
+    VOLUME_COLUMNS,
     add_change,
     add_evidence,
     connect_module4,
     connect_state,
+    finish_event,
     get_cursor,
     insert_event,
     read_batch,
     save_cursor,
     stable_id,
     transaction,
-    finish_event,
 )
 from .rules import (
-    SUPPORTED_TYPES,
     connection_rule,
     connection_volume,
     dhcp_rule,
+    names_rule,
     scope_for,
+    service_rule,
     software_rule,
     usable_ip,
 )
@@ -34,6 +36,8 @@ CORRELATION_WINDOW_US = 100_000
 LEASE_CONTINUITY_US = 3_600 * 1_000_000
 DEFAULT_DORMANT_AFTER_US = 3_600 * 1_000_000
 DEFAULT_EXPIRED_AFTER_US = 24 * 3_600 * 1_000_000
+SERVICE_STATES = ("response_observed", "protocol_observed", "confirmed")   # weakest first
+SERVER_ROLES = {"server", "application_server"}
 
 
 def _identity_key(ip: str | None = None, mac: str | None = None) -> str:
@@ -100,7 +104,7 @@ def _ensure_asset(con, scope: str, key: str, state: str, seen: int, ip: str | No
 
 
 def _address(con, asset_id: str, scope: str, ip: str, seen: int, event_id: str,
-             state: str, mac: str | None = None, hostname: str | None = None) -> str:
+             state: str, mac: str | None = None) -> str:
     address_id = stable_id("address", asset_id, scope, ip)
     con.execute(
         "INSERT INTO addresses(address_id,asset_id,scope,ip,mac,hostname,association_state,first_seen_us,last_seen_us) "
@@ -110,12 +114,70 @@ def _address(con, asset_id: str, scope: str, ip: str, seen: int, event_id: str,
         "WHEN association_state='requested' THEN excluded.association_state ELSE association_state END, "
         "first_seen_us=MIN(first_seen_us,excluded.first_seen_us), "
         "last_seen_us=MAX(last_seen_us,excluded.last_seen_us)",
-        (address_id, asset_id, scope, ip, mac, hostname, state, seen, seen),
+        (address_id, asset_id, scope, ip, mac, _best_name(con, scope, ip), state, seen, seen),
     )
     add_change(con, "address", address_id, event_id, "observed", seen, {
         "asset_id": asset_id, "scope": scope, "ip": ip, "state": state,
     })
     return address_id
+
+
+def _best_name(con, scope: str, ip: str) -> str | None:
+    """A name the host gave itself (DHCP, NTLM) beats one a resolver gave it; then the newest."""
+    row = con.execute(
+        "SELECT hostname FROM names WHERE scope=? AND ip=? "
+        "ORDER BY self_declared DESC, last_seen_us DESC, hostname LIMIT 1",
+        (scope, ip),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def _name(con, obs: dict, ip: str, hostname: str, self_declared: bool) -> None:
+    """Remember a name for an IP (also for addresses not seen yet) and relabel the addresses it has now."""
+    scope, seen = scope_for(ip), obs["observed_at_us"]
+    con.execute(
+        "INSERT INTO names(scope,ip,hostname,self_declared,first_seen_us,last_seen_us) VALUES (?,?,?,?,?,?) "
+        "ON CONFLICT(scope,ip,hostname) DO UPDATE SET self_declared=MAX(self_declared,excluded.self_declared), "
+        "first_seen_us=MIN(first_seen_us,excluded.first_seen_us), last_seen_us=MAX(last_seen_us,excluded.last_seen_us)",
+        (scope, ip, hostname, int(self_declared), seen, seen),
+    )
+    con.execute("UPDATE addresses SET hostname=? WHERE scope=? AND ip=?", (_best_name(con, scope, ip), scope, ip))
+    add_change(con, "name", stable_id("name", scope, ip, hostname), obs["event_id"], "observed", seen,
+               {"ip": ip, "hostname": hostname, "self_declared": self_declared})
+
+
+def _observe_ip(con, obs: dict, ip: str, state: str, role: str) -> str:
+    """The asset an IP belongs to at this moment, with the address recorded on it."""
+    scope, seen = scope_for(ip), obs["observed_at_us"]
+    asset_id = _ensure_asset(con, scope, _identity_key(ip=ip), "provisional", seen, ip)
+    _address(con, asset_id, scope, ip, seen, obs["event_id"], state)
+    add_change(con, "asset", asset_id, obs["event_id"], "observed", seen, {"role": role, "ip": ip})
+    return asset_id
+
+
+def _service(con, obs: dict, asset_id: str, ip: str, port: int, transport: str,
+             protocol: str | None, state: str) -> str:
+    """Record a service. Protocols accumulate and the state only gets stronger."""
+    scope, seen = scope_for(ip), obs["observed_at_us"]
+    key = (asset_id, scope, ip, port, transport)
+    old = con.execute(
+        "SELECT service_id,protocol,state FROM services WHERE asset_id=? AND scope=? AND ip=? AND port=? AND transport=?",
+        key,
+    ).fetchone()
+    service_id = old["service_id"] if old else stable_id("service", *key)
+    if old:
+        protocol = ",".join(sorted({p for p in f"{old['protocol'] or ''},{protocol or ''}".split(",") if p})) or None
+        state = max(old["state"], state, key=SERVICE_STATES.index)
+    con.execute(
+        "INSERT INTO services(service_id,asset_id,scope,ip,port,transport,protocol,state,first_seen_us,last_seen_us) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(asset_id,scope,ip,port,transport) DO UPDATE SET "
+        "protocol=excluded.protocol, state=excluded.state, "
+        "first_seen_us=MIN(first_seen_us,excluded.first_seen_us), last_seen_us=MAX(last_seen_us,excluded.last_seen_us)",
+        (service_id, *key, protocol, state, seen, seen),
+    )
+    add_change(con, "service", service_id, obs["event_id"], "observed", seen,
+               {"asset_id": asset_id, "ip": ip, "port": port, "protocol": protocol, "state": state})
+    return service_id
 
 
 def _merge_asset(con, source_id: str, target_id: str, event_id: str, seen: int,
@@ -219,86 +281,57 @@ def _communication_id(con, obs: dict, rule: dict, outcome: str) -> tuple[str, bo
 
 
 def _connection(con, obs: dict) -> None:
-    data = obs["data"]
-    rule = connection_rule(data)
-    source_scope = scope_for(rule["source_ip"])
-    target_scope = scope_for(rule["target_ip"])
-    scope = source_scope if usable_ip(rule["source_ip"]) else target_scope
-    source_id = target_id = None
-    if usable_ip(rule["source_ip"]):
-        source_id = _ensure_asset(con, source_scope, _identity_key(ip=rule["source_ip"]), "provisional",
-                                  obs["observed_at_us"], rule["source_ip"])
-        _address(con, source_id, source_scope, rule["source_ip"], obs["observed_at_us"], obs["event_id"], "source_observed")
-        add_change(con, "asset", source_id, obs["event_id"], "observed", obs["observed_at_us"],
-                   {"role": "source", "ip": rule["source_ip"]})
-    if usable_ip(rule["target_ip"]):
-        if rule["responder_seen"]:
-            target_id = _ensure_asset(con, target_scope, _identity_key(ip=rule["target_ip"]), "provisional",
-                                      obs["observed_at_us"], rule["target_ip"])
-            _address(con, target_id, target_scope, rule["target_ip"], obs["observed_at_us"], obs["event_id"],
-                     "responder_observed")
-            add_change(con, "asset", target_id, obs["event_id"], "observed", obs["observed_at_us"],
-                       {"role": "responder", "ip": rule["target_ip"]})
+    rule = connection_rule(obs["data"])
+    seen, event_id = obs["observed_at_us"], obs["event_id"]
+    source_ok = usable_ip(rule["source_ip"])
+    source_id = _observe_ip(con, obs, rule["source_ip"], "source_observed", "source") if source_ok else None
+    target_id = None
+    if usable_ip(rule["target_ip"]) and rule["responder_seen"]:
+        target_id = _observe_ip(con, obs, rule["target_ip"], "responder_observed", "responder")
     outcome = "response_observed" if rule["responder_seen"] else "target_contact_only"
     communication_id, correlated = _communication_id(con, obs, rule, outcome)
     claim = {"rule": rule, "communication_id": communication_id, "correlated_sighting": correlated}
-    evidence_id = add_evidence(con, obs["event_id"], "connection", target_id, claim, obs["observed_at_us"])
+    evidence_id = add_evidence(con, event_id, "connection", target_id, claim, seen)
     if rule["service_supported"] and target_id and rule["target_port"] is not None:
-        service_id = stable_id("service", target_id, target_scope, rule["target_ip"], rule["target_port"], rule["transport"])
-        con.execute(
-            "INSERT INTO services(service_id,asset_id,scope,ip,port,transport,protocol,state,first_seen_us,last_seen_us) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(asset_id,scope,ip,port,transport) DO UPDATE SET "
-            "protocol=COALESCE(excluded.protocol,protocol), state=excluded.state, "
-            "first_seen_us=MIN(first_seen_us,excluded.first_seen_us), last_seen_us=MAX(last_seen_us,excluded.last_seen_us)",
-            (service_id, target_id, target_scope, rule["target_ip"], rule["target_port"], rule["transport"],
-             rule["protocol"], rule["service_state"], obs["observed_at_us"], obs["observed_at_us"]),
-        )
-        add_change(con, "service", service_id, obs["event_id"], "observed", obs["observed_at_us"],
-                   {"asset_id": target_id, "ip": rule["target_ip"], "port": rule["target_port"],
-                    "protocol": rule["protocol"], "state": rule["service_state"]})
-    interaction_id = stable_id("interaction", obs["event_id"])
-    volume = connection_volume(data)
+        _service(con, obs, target_id, rule["target_ip"], rule["target_port"], rule["transport"],
+                 rule["protocol"], rule["service_state"])
+    interaction_id = stable_id("interaction", event_id)
+    volume = connection_volume(obs["data"])
     con.execute(
-        "INSERT OR IGNORE INTO interactions(interaction_id,communication_id,event_id,evidence_id,scope,source_asset_id,target_asset_id,"
-        "source_ip,target_ip,source_port,target_port,transport,protocol,outcome,observed_at_us,"
+        "INSERT OR IGNORE INTO interactions(interaction_id,communication_id,event_id,evidence_id,scope,source_asset_id,"
+        "target_asset_id,source_ip,target_ip,source_port,target_port,transport,protocol,outcome,observed_at_us,"
         "orig_bytes,resp_bytes,orig_pkts,resp_pkts,duration_us) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (interaction_id, communication_id, obs["event_id"], evidence_id, scope, source_id, target_id, rule["source_ip"],
-         rule["target_ip"], rule["source_port"], rule["target_port"], rule["transport"], rule["protocol"],
-         outcome, obs["observed_at_us"], volume["orig_bytes"], volume["resp_bytes"], volume["orig_pkts"],
-         volume["resp_pkts"], volume["duration_us"]),
+        (interaction_id, communication_id, event_id, evidence_id,
+         scope_for(rule["source_ip"] if source_ok else rule["target_ip"]), source_id, target_id,
+         rule["source_ip"], rule["target_ip"], rule["source_port"], rule["target_port"], rule["transport"],
+         rule["protocol"], outcome, seen, *(volume[c] for c in VOLUME_COLUMNS)),
     )
-    add_change(con, "interaction", interaction_id, obs["event_id"], "observed", obs["observed_at_us"],
+    add_change(con, "interaction", interaction_id, event_id, "observed", seen,
                {"outcome": outcome, "communication_id": communication_id,
                 "correlated_sighting": correlated, **volume})
 
 
 def _dhcp(con, obs: dict) -> None:
-    data = obs["data"]
-    rule = dhcp_rule(data)
-    ip = rule["assigned_ip"]
-    key = _identity_key(ip=ip or rule["requested_ip"], mac=rule["mac"])
-    if rule["mac"] or ip:
-        asset_id = _ensure_asset(
-            con, rule["scope"], key, "identified" if rule["mac"] else "provisional",
-            obs["observed_at_us"], ip, initial_lifecycle="dormant"
-        )
-        if rule["mac"] and ip and usable_ip(ip):
-            asset_id = _reconcile_assignment(con, asset_id, rule["scope"], ip, rule["mac"],
-                                             obs["observed_at_us"], obs["event_id"])
-    else:
-        asset_id = None
-    evidence_id = add_evidence(con, obs["event_id"], "dhcp", asset_id, {"rule": rule}, obs["observed_at_us"])
+    rule = dhcp_rule(obs["data"])
+    seen, event_id = obs["observed_at_us"], obs["event_id"]
+    ip, mac = rule["assigned_ip"], rule["mac"]
+    asset_id = None
+    if mac or ip:
+        asset_id = _ensure_asset(con, rule["scope"], _identity_key(ip=ip or rule["requested_ip"], mac=mac),
+                                 "identified" if mac else "provisional", seen, ip, initial_lifecycle="dormant")
+        if mac and usable_ip(ip):
+            asset_id = _reconcile_assignment(con, asset_id, rule["scope"], ip, mac, seen, event_id)
+    evidence_id = add_evidence(con, event_id, "dhcp", asset_id, {"rule": rule}, seen)
     if asset_id:
-        add_change(con, "asset", asset_id, obs["event_id"], "dhcp_observed", obs["observed_at_us"],
-                   {"mac": rule["mac"], "assigned_ip": ip, "requested_ip": rule["requested_ip"]})
-        if ip and usable_ip(ip):
-            _address(con, asset_id, rule["scope"], ip, obs["observed_at_us"], obs["event_id"], "assigned",
-                     rule["mac"], rule["hostname"])
-        elif rule["requested_ip"] and usable_ip(rule["requested_ip"]) and rule["mac"]:
-            _address(con, asset_id, rule["scope"], rule["requested_ip"], obs["observed_at_us"], obs["event_id"],
-                     "requested", rule["mac"], rule["hostname"])
-    add_change(con, "evidence", evidence_id, obs["event_id"], "recorded", obs["observed_at_us"],
-               {"kind": "dhcp", "asset_id": asset_id})
+        add_change(con, "asset", asset_id, event_id, "dhcp_observed", seen,
+                   {"mac": mac, "assigned_ip": ip, "requested_ip": rule["requested_ip"]})
+        if usable_ip(ip):
+            _address(con, asset_id, rule["scope"], ip, seen, event_id, "assigned", mac)
+            if rule["hostname"]:
+                _name(con, obs, ip, rule["hostname"], self_declared=True)
+        elif mac and usable_ip(rule["requested_ip"]):
+            _address(con, asset_id, rule["scope"], rule["requested_ip"], seen, event_id, "requested", mac)
+    add_change(con, "evidence", evidence_id, event_id, "recorded", seen, {"kind": "dhcp", "asset_id": asset_id})
 
 
 def _compatible_service(con, asset_id: str, scope: str, ip: str, port: int,
@@ -315,71 +348,88 @@ def _compatible_service(con, asset_id: str, scope: str, ip: str, port: int,
 
 
 def _software(con, obs: dict) -> None:
-    data = obs["data"]
-    rule = software_rule(data)
-    ip = rule["ip"]
+    rule = software_rule(obs["data"])
+    ip, seen, event_id = rule["ip"], obs["observed_at_us"], obs["event_id"]
+    asset_id = _observe_ip(con, obs, ip, "software_observed", "software_host") if usable_ip(ip) else None
+    evidence_id = add_evidence(con, event_id, "software", asset_id, {"rule": rule}, seen)
+    if not asset_id:
+        add_change(con, "evidence", evidence_id, event_id, "recorded", seen, {"kind": "software", "asset_id": None})
+        return
     scope = scope_for(ip)
-    asset_id = None
-    if usable_ip(ip):
-        asset_id = _ensure_asset(con, scope, _identity_key(ip=ip), "provisional", obs["observed_at_us"], ip)
-        _address(con, asset_id, scope, ip, obs["observed_at_us"], obs["event_id"], "software_observed")
-    evidence_id = add_evidence(con, obs["event_id"], "software", asset_id, {"rule": rule}, obs["observed_at_us"])
-    if asset_id:
-        version_json = json.dumps(rule["version"], sort_keys=True) if rule["version"] is not None else ""
-        name = rule["name"] or ""
-        raw = rule["unparsed_version"] or ""
-        port = rule["port"] if rule["port"] is not None else -1
-        claim_id = stable_id("software", asset_id, scope, ip, port, rule["role"], rule["software_type"], name,
-                             version_json, raw)
-        con.execute(
-            "INSERT INTO software_claims(claim_id,asset_id,scope,ip,port,role,software_type,name,version_json,"
-            "raw_version,attribution,first_seen_us,last_seen_us) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
-            "ON CONFLICT(claim_id) DO UPDATE SET last_seen_us=MAX(last_seen_us,excluded.last_seen_us)",
-            (claim_id, asset_id, scope, ip, port, rule["role"], rule["software_type"], name, version_json, raw,
-             rule["attribution"], obs["observed_at_us"], obs["observed_at_us"]),
-        )
-        add_change(con, "software", claim_id, obs["event_id"], "observed", obs["observed_at_us"], {
-            "asset_id": asset_id, "ip": ip, "port": None if port == -1 else port,
-            "role": rule["role"], "name": rule["name"], "version": rule["version"],
-            "unparsed_version": rule["unparsed_version"], "attribution": rule["attribution"],
-        })
-        if rule["role"] in {"server", "application_server"} and port != -1:
-            protocol = rule["software_type"].split("::", 1)[0].lower() or None
-            service_id = _compatible_service(con, asset_id, scope, ip, port, protocol)
-            if service_id:
-                add_change(con, "service", service_id, obs["event_id"], "software_observed",
-                           obs["observed_at_us"], {
-                               "asset_id": asset_id, "ip": ip, "port": port,
-                               "software_evidence": evidence_id, "software_claim_id": claim_id,
-                           })
-    else:
-        add_change(con, "evidence", evidence_id, obs["event_id"], "recorded", obs["observed_at_us"],
-                   {"kind": "software", "asset_id": None})
+    version_json = json.dumps(rule["version"], sort_keys=True) if rule["version"] is not None else ""
+    name, raw = rule["name"] or "", rule["unparsed_version"] or ""
+    port = rule["port"] if rule["port"] is not None else -1
+    claim_id = stable_id("software", asset_id, scope, ip, port, rule["role"], rule["software_type"], name,
+                         version_json, raw)
+    con.execute(
+        "INSERT INTO software_claims(claim_id,asset_id,scope,ip,port,role,software_type,name,version_json,"
+        "raw_version,attribution,first_seen_us,last_seen_us) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(claim_id) DO UPDATE SET last_seen_us=MAX(last_seen_us,excluded.last_seen_us)",
+        (claim_id, asset_id, scope, ip, port, rule["role"], rule["software_type"], name, version_json, raw,
+         rule["attribution"], seen, seen),
+    )
+    add_change(con, "software", claim_id, event_id, "observed", seen, {
+        "asset_id": asset_id, "ip": ip, "port": rule["port"], "role": rule["role"], "name": rule["name"],
+        "version": rule["version"], "unparsed_version": rule["unparsed_version"], "attribution": rule["attribution"],
+    })
+    if rule["role"] in SERVER_ROLES and port != -1:
+        protocol = rule["software_type"].split("::", 1)[0].lower() or None
+        service_id = _compatible_service(con, asset_id, scope, ip, port, protocol)
+        if service_id:
+            add_change(con, "service", service_id, event_id, "software_observed", seen, {
+                "asset_id": asset_id, "ip": ip, "port": port,
+                "software_evidence": evidence_id, "software_claim_id": claim_id,
+            })
+
+
+def _known_service(con, obs: dict) -> None:
+    """known_services.log: Zeek analysed the protocol, so the service is confirmed."""
+    rule = service_rule(obs["data"])
+    if not usable_ip(rule["ip"]) or rule["port"] is None:
+        return
+    asset_id = _observe_ip(con, obs, rule["ip"], "responder_observed", "service_host")
+    add_evidence(con, obs["event_id"], "service", asset_id, {"rule": rule}, obs["observed_at_us"])
+    _service(con, obs, asset_id, rule["ip"], rule["port"], rule["transport"], rule["protocol"], "confirmed")
+
+
+def _protocol(con, obs: dict) -> None:
+    """Protocol logs only label addresses with names; they never create assets."""
+    names = names_rule(obs["data"])
+    if names:
+        add_evidence(con, obs["event_id"], "names", None, {"names": names}, obs["observed_at_us"])
+    for ip, hostname, self_declared in names:
+        _name(con, obs, ip, hostname, self_declared)
+
+
+HANDLERS = {
+    "network_connection": _connection,
+    "dhcp_observation": _dhcp,
+    "software_observation": _software,
+    "service_observation": _known_service,
+    "protocol_observation": _protocol,
+}
+
+
+def _finish(con, obs: dict, disposition: str, error: str | None = None) -> str:
+    finish_event(con, obs["event_id"], disposition, error)
+    if error:
+        add_change(con, "event", obs["event_id"], obs["event_id"], disposition, obs["observed_at_us"], {"error": error})
+    return disposition
 
 
 def _process_one(con, obs: dict) -> str:
     if not insert_event(con, obs):
         return "duplicate"
-    if obs["event_type"] not in SUPPORTED_TYPES:
-        error = f"unsupported event type: {obs['event_type']}"
-        finish_event(con, obs["event_id"], "unsupported", error)
-        add_change(con, "event", obs["event_id"], obs["event_id"], "unsupported", obs["observed_at_us"], {"error": error})
-        return "unsupported"
+    handler = HANDLERS.get(obs["event_type"])
+    if handler is None:
+        return _finish(con, obs, "unsupported", f"unsupported event type: {obs['event_type']}")
     if obs["_decode_error"]:
-        error = f"invalid Module 4 JSON: {obs['_decode_error']}"
-        finish_event(con, obs["event_id"], "failed", error)
-        add_change(con, "event", obs["event_id"], obs["event_id"], "failed", obs["observed_at_us"], {"error": error})
-        return "failed"
+        return _finish(con, obs, "failed", f"invalid Module 4 JSON: {obs['_decode_error']}")
     try:
-        {"network_connection": _connection, "dhcp_observation": _dhcp,
-         "software_observation": _software}[obs["event_type"]](con, obs)
+        handler(con, obs)
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
-        error = f"observation interpretation failed: {exc}"
-        finish_event(con, obs["event_id"], "failed", error)
-        add_change(con, "event", obs["event_id"], obs["event_id"], "failed", obs["observed_at_us"], {"error": error})
-        return "failed"
-    finish_event(con, obs["event_id"], "processed")
-    return "processed"
+        return _finish(con, obs, "failed", f"observation interpretation failed: {exc}")
+    return _finish(con, obs, "processed")
 
 
 def run(module4_path: str, state_path: str, batch_size: int = 500) -> dict:

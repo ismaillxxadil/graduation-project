@@ -1,11 +1,12 @@
 # Module 4: Zeek log ingestion
 
-Module 4 reads the Zeek logs from both probes (`conn.log`, `dhcp.log`, `software.log`), checks
-and normalizes every line, and stores it in SQLite. Module 5 then reads the new rows.
+Module 4 reads the Zeek logs from both probes (`conn`, `dhcp`, `software`, `known_services`, and the
+protocol logs `dns`, `http`, `ssh`, `ssl`, `smb_*`, `ntlm`, `postgresql`), checks and normalizes every
+line, and stores it in SQLite. Module 5 then reads the new rows.
 
 ```
-network/probe-logs/  conn.log dhcp.log software.log  ─┐
-network/probe2-logs/ conn.log dhcp.log software.log  ─┤   every 1 s
+network/probe-logs/  conn.log dhcp.log software.log ...  ─┐
+network/probe2-logs/ conn.log dhcp.log software.log ...  ─┤   every 1 s
    (+ archive/<run>/ copies)             │
                                          ▼
   read new full lines → parse → normalize → validate → event_id
@@ -51,7 +52,7 @@ Use another config: `python3 -m logingest -c my.toml run`, or set `LOGINGEST_CON
 ## Test it
 
 ```bash
-python3 -m unittest discover -s tests      # 35 tests, about 10 s, no lab needed
+python3 -m unittest discover -s tests      # 41 tests, about 10 s, no lab needed
 ```
 
 The tests use real lines from both probes (`tests/fixtures/`). They cover bad JSON,
@@ -63,11 +64,11 @@ both probes, a cursor reading rows in sequence order, and `kill -9` in the middl
 
 | File | Job |
 |---|---|
-| `config.toml` | which log files to follow: `probe_id`, `log_type`, `path` |
+| `config.toml` | one `[[probes]]` block per probe: `probe_id`, `log_dir` (optional `logs`, `include_archive`) |
 | `logingest/config.py` | loads and checks the config |
 | `logingest/reader.py` | reads only new, **complete** lines. Notices when a file was replaced (new inode, smaller size, or a different first line) and starts it again from 0 |
 | `logingest/parse.py` | strict JSON: rejects bad UTF-8, duplicate keys, NaN, non-objects |
-| `logingest/normalize.py` | Zeek names → our names (`id.orig_h` → `src_ip`), exact timestamps, canonical IPs, ICMP type/code, quality flags |
+| `logingest/normalize.py` | Zeek names → our names (`id.orig_h` → `src_ip`), exact timestamps, canonical IPs, ICMP type/code, quality flags. `LOGS` is the one table of supported logs |
 | `logingest/validate.py` | accept or reject, with the field and the reason |
 | `logingest/identity.py` | `event_id = sha256(probe_id \| log_type \| sha256(raw line))` |
 | `logingest/pipeline.py` | one line → one observation or one rejection (pure, easy to test) |
@@ -86,7 +87,7 @@ time the lab is deployed (`bash start-lab.sh`).
 
 ## Not in this version
 
-- `conn`, `dhcp`, and `software` are ingested. Adding another log type means adding one
-  `normalize_<type>` function, its required fields in `validate.py`, and a config entry.
+- A new connection-based Zeek log is one name in `PROTOCOL_LOGS` (`normalize.py`). Any other log
+  needs one read function and one `LOGS` row.
 - Matching against the Module 2 traffic-generator ledger is a separate step (plan step 8).
   It reads both files from outside and is not built into Module 4, so the modules stay independent.

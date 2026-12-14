@@ -44,14 +44,14 @@ To see the same thing from the shell: `python3 -m logingest read --after 0 --lim
 | `event_id` | TEXT UNIQUE | `sha256(probe_id \| log_type \| raw_sha256)` |
 | `source_id` | TEXT | `probe1:conn`, or `probe1:conn:archive/<run>` for an archived file |
 | `probe_id` | TEXT | `probe1` (sw2) or `probe2` (sw1), from the config, never guessed |
-| `log_type` | TEXT | `conn`, `dhcp`, or `software` |
-| `event_type` | TEXT | `network_connection`, `dhcp_observation`, or `software_observation` |
+| `log_type` | TEXT | the Zeek log: `conn`, `dhcp`, `software`, `known_services`, or a protocol log (see below) |
+| `event_type` | TEXT | `network_connection`, `dhcp_observation`, `software_observation`, `service_observation`, or `protocol_observation` |
 | `schema_version` | INTEGER | `1` |
 | `observed_at_us` | INTEGER | Zeek `ts`, microseconds since 1970 (UTC), exact |
 | `observed_at` | TEXT | same time, `2026-11-19T18:58:24.123456Z` |
 | `ingested_at` | TEXT | when Module 4 stored it |
-| `zeek_uid` | TEXT | conn only. Join key with other Zeek logs of the **same probe** |
-| `src_ip` / `dst_ip` | TEXT | conn: originator/responder. dhcp: client_ip/server_ip. Indexed, for quick lookups |
+| `zeek_uid` | TEXT | conn and protocol logs. Join key between Zeek logs of the **same probe** |
+| `src_ip` / `dst_ip` | TEXT | conn and protocol logs: originator/responder. dhcp: client_ip/server_ip. software and known_services: `dst_ip` = the host. Indexed, for quick lookups |
 | `data_json` | TEXT (JSON) | the normalized fields below |
 | `quality_flags` | TEXT (JSON list) | see "Quality flags" |
 | `raw_line` | TEXT | the original Zeek line, unchanged |
@@ -100,6 +100,29 @@ source probe and source log remain in the observation envelope and provenance.
 | `version` | object or null | only Zeek-provided `major`, `minor`, `minor2`, `minor3`, and `addl` components |
 | `unparsed_version` | string or null | original version/banner string from Zeek |
 
+### `data_json` for `service_observation` (`known_services.log`)
+
+A service Zeek confirmed by protocol analysis (it saw the protocol work, not just an open port).
+
+| Field | Type | Notes |
+|---|---|---|
+| `host_ip` | string | the server |
+| `port` | int | |
+| `transport` | string | `tcp` / `udp` |
+| `services` | list of strings | Zeek's names, e.g. `["HTTP"]`, `["POSTGRESQL"]`. Empty names are dropped, so it can be `[]` |
+
+### `data_json` for `protocol_observation`
+
+One line of a connection-based protocol log: `dns`, `http`, `ssh`, `ssl`, `smb_files`,
+`smb_mapping`, `ntlm`, `postgresql`. Module 4 does not interpret these. It keeps the flow and
+copies the rest of Zeek's record unchanged, so a consumer reads Zeek's documented fields.
+
+| Field | Type | Notes |
+|---|---|---|
+| `protocol` | string | the log name, e.g. `dns` |
+| `zeek_uid`, `src_ip`, `src_port`, `dst_ip`, `dst_port` | | as in `network_connection`; join with conn by `zeek_uid` + `probe_id` |
+| `fields` | object | every other Zeek field, e.g. dns `query`/`answers`, ntlm `hostname`/`server_dns_computer_name`, postgresql `user`/`database` |
+
 ## Quality flags
 
 Module 4 flags noise but never drops it. Module 5 decides what to ignore.
@@ -134,7 +157,8 @@ Bad lines are kept here with the reason, never silently dropped.
 | `validate` / `contract_violation` | safety net: a required output field ended up empty |
 
 Required fields: **conn** needs `ts`, `uid`, `id.orig_h`, `id.orig_p`, `id.resp_h`, `id.resp_p`
-and `proto`. **dhcp** needs `ts`, `uids` and `msg_types`. **software** needs `ts` and `host`;
+and `proto`. **Protocol logs** need `ts`, `uid` and the four `id.*` fields. **known_services**
+needs `ts`, `host`, `port_num` and `port_proto`. **dhcp** needs `ts`, `uids` and `msg_types`. **software** needs `ts` and `host`;
 the version, name, role, and host port are optional because Zeek may not provide them.
 
 ## Changing the contract

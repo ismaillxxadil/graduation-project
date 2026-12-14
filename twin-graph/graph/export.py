@@ -57,6 +57,15 @@ def graph_snapshot(model: GraphModel) -> dict:
     content = json.dumps(body, sort_keys=True, separators=(",", ":"))
     body["snapshot_id"] = hashlib.sha256(content.encode("utf-8")).hexdigest()
     body["generated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    # V(v) comes after the hash: Module 7 names the topology it matched by this snapshot_id.
+    layer = dict(model.meta.get("vulnerability_layer", {"status": "missing"}))
+    records = layer.pop("vulnerabilities", [])
+    body["vulnerability_layer"], body["vulnerabilities"] = layer, records
+    body["assets"] = [{**asset,  # copies: the model's rows must keep hashing the same
+                       "vulnerabilities": sorted({r["cve"] for r in records if r["asset_id"] == asset["asset_id"]}),
+                       "cpe": sorted({t["cpe"] for t in layer.get("targets", [])
+                                      if t["asset_id"] == asset["asset_id"] and t.get("cpe")})}
+                      for asset in assets]
     return body
 
 

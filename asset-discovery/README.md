@@ -22,8 +22,14 @@ open Module 4.
 The implementation uses direct deterministic keys. MAC-backed DHCP evidence
 identifies an asset; IP-only evidence creates a provisional asset. A successful
 or protocol-bearing connection can create a service, while an unanswered
-target remains target-only evidence. Software observations retain their raw
-version and structured version without inference.
+target remains target-only evidence; a known_services entry confirms a
+service. Software observations retain their raw version and structured
+version without inference. Hostnames come from what the network says: the
+DHCP hostname a client sends, NTLM workstation/server names, and DNS answers.
+They label addresses and never create assets (see `CONTRACT.md`).
+
+The state database is derived from Module 4 only. After a schema change, move
+the old `data/module5.db` aside and run again; it is rebuilt from Module 4.
 
 Cross-probe correlation is intentionally limited to strong endpoint/timing
 matches.

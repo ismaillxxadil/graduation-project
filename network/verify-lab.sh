@@ -33,6 +33,7 @@ done
 echo "4. Services answer"
 MARK="VERIFY-$(date +%s)"
 check "DNS: pc1 resolves frontend.enterprise.local" "x pc1 nslookup frontend.enterprise.local | grep -q 10.10.20.20"
+check "DNS: pc1 resolves web1 to its lab IP"        "x pc1 nslookup web1 | grep -q 10.10.20.20"
 check "DNS: iot1 resolves app.enterprise.local"     "x iot1 nslookup app.enterprise.local 10.10.40.2 | grep -q 10.10.25.30"
 check "HTTP: pc1 -> web1 home page"                 "x pc1 wget -qO- -T 5 -U $MARK http://10.10.20.20/"
 check "HTTP: pc1 -> web1 -> app1 (/api/health)"     "x pc1 wget -qO- -T 5 -U $MARK http://10.10.20.20/api/health | grep -q healthy"

@@ -3,6 +3,7 @@ import unittest
 
 from graph.builder import Zones, build, version_text
 from graph.export import graph_snapshot
+from graph.vulns import attach_vulnerabilities
 from graph.weights import edge_weights
 from tests.helpers import HOUR, T0, Snap, small_lab
 
@@ -81,11 +82,38 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(service["app_frameworks"], ["Express"])
         self.assertNotIn("conflicting_software", [f["kind"] for f in model.flags])
 
+    def test_headers_a_proxy_passes_along_stay_on_their_real_host(self):
+        s, ids = small_lab()
+        app = s.asset("ip:10.10.25.30", ip="10.10.25.30", state="responder_observed")
+        s.flow(ids["web"], app, "10.10.20.20", "10.10.25.30", 3000)
+        s.software(ids["web"], "10.10.20.20", 80, "nginx", None)
+        s.software(ids["web"], "10.10.20.20", 80, "Express", None, role="application_server")
+        s.software(app, "10.10.25.30", 3000, "Express", None, role="application_server")
+        s.software(ids["pc"], "10.10.10.127", None, "Wget", None, role="client")
+        s.software(ids["web"], "10.10.20.20", None, "Wget", None, role="client")
+        model = build(s.doc())
+        web_service = next(r for r in model.node_list("Service") if r["port"] == 80)
+        self.assertEqual((web_service["product"], web_service["app_frameworks"]), ("nginx", []))
+        self.assertEqual(sorted((c["asset_id"], c["name"]) for c in model.node_list("Software")),
+                         sorted([(ids["web"], "nginx"), (app, "Express"), (ids["pc"], "Wget")]))
+        relayed = sorted((f["asset_id"], f["name"], f["from_asset_id"]) for f in model.flags
+                         if f["kind"] == "relayed_software")
+        self.assertEqual(relayed, sorted([(ids["web"], "Express", app), (ids["web"], "Wget", ids["pc"])]))
+
     def test_framework_alone_names_the_product(self):
         s, ids = small_lab()
         s.software(ids["web"], "10.10.20.20", 80, "Express", None, role="application_server")
         [service] = build(s.doc()).node_list("Service")
         self.assertEqual((service["product"], service["version"]), ("Express", None))
+
+    def test_same_raw_software_without_parsed_version_is_not_a_conflict(self):
+        s, ids = small_lab()
+        s.software(ids["web"], "10.10.20.20", 80, "nginx", None)
+        s.software(ids["web"], "10.10.20.20", 80, "nginx", {"major": 1, "minor": 30, "minor2": 7})
+        model = build(s.doc())
+        [service] = model.node_list("Service")
+        self.assertEqual((service["product"], service["version"]), ("nginx", "1.30.7"))
+        self.assertNotIn("conflicting_software", [f["kind"] for f in model.flags])
 
     def test_conflicting_software_is_flagged_not_picked(self):
         s, ids = small_lab()
@@ -95,6 +123,27 @@ class BuilderTests(unittest.TestCase):
         [service] = model.node_list("Service")
         self.assertIsNone(service["product"])
         self.assertIn("conflicting_software", [f["kind"] for f in model.flags])
+
+    def test_upgrade_replaces_the_old_version_and_is_no_conflict(self):
+        s, ids = small_lab()
+        s.software(ids["web"], "10.10.20.20", 80, "nginx", {"major": 1, "minor": 30}, seen=(T0, T0 + HOUR))
+        s.software(ids["web"], "10.10.20.20", 80, "Apache", {"major": 2}, seen=(T0 + 2 * HOUR, T0 + 3 * HOUR))
+        model = build(s.doc())
+        [service] = model.node_list("Service")
+        self.assertEqual((service["product"], service["version"]), ("Apache", "2"))
+        self.assertNotIn("conflicting_software", [f["kind"] for f in model.flags])
+        current = {c["name"]: c["current"] for c in model.node_list("Software")}
+        self.assertEqual(current, {"nginx": False, "Apache": True})   # the old version stays as history
+
+    def test_upgraded_client_program_is_current_only_in_its_newest_version(self):
+        s, ids = small_lab()
+        s.software(ids["pc"], "10.10.10.127", None, "OpenSSH", {"major": 9, "minor": 9}, role="client",
+                   seen=(T0, T0 + HOUR))
+        s.software(ids["pc"], "10.10.10.127", None, "OpenSSH", {"major": 9, "minor": 0}, role="client",
+                   seen=(T0 + 2 * HOUR, T0 + 2 * HOUR))
+        s.software(ids["pc"], "10.10.10.127", None, "Wget", None, role="client")   # another program stays
+        current = sorted((c["name"], c["version"], c["current"]) for c in build(s.doc()).node_list("Software"))
+        self.assertEqual(current, [("OpenSSH", "9.0", True), ("OpenSSH", "9.9", False), ("Wget", None, True)])
 
     def test_merged_asset_is_reported_removed(self):
         s, ids = small_lab()
@@ -124,16 +173,49 @@ class BuilderTests(unittest.TestCase):
 
 
 class WeightTests(unittest.TestCase):
-    def test_flows_per_hour_uses_capture_window_with_one_hour_floor(self):
+    def test_flows_per_hour_uses_edge_window_with_one_hour_floor(self):
         rows = [{"interaction_id": f"i{n}", "communication_id": f"c{n}", "observed_at_us": T0,
                  "orig_bytes": None, "resp_bytes": None} for n in range(4)]
-        self.assertEqual(edge_weights(rows, 0)["flows_per_hour"], 4.0)
-        self.assertEqual(edge_weights(rows, 2 * HOUR)["flows_per_hour"], 2.0)
-        self.assertIsNone(edge_weights(rows, 0)["bytes_total"])
+        self.assertEqual(edge_weights(rows)["flows_per_hour"], 4.0)
+        rows[-1]["observed_at_us"] = T0 + 2 * HOUR
+        self.assertEqual(edge_weights(rows)["flows_per_hour"], 2.0)
+        self.assertIsNone(edge_weights(rows)["bytes_total"])
 
     def test_version_text(self):
         self.assertEqual(version_text({"major": 9, "minor": 9, "addl": "p1"}), "9.9-p1")
         self.assertIsNone(version_text(None))
+
+
+class VulnerabilityLayerTests(unittest.TestCase):
+    def setUp(self):
+        self.model = build(small_lab()[0].doc())
+        self.topology_id = graph_snapshot(self.model)["snapshot_id"]
+        [service] = self.model.node_list("Service")
+        record = {"target_id": service["service_id"], "asset_id": service["asset_id"], "cve": "CVE-2021-23017",
+                  "cpe": "cpe:2.3:a:f5:nginx:1.20.0:*:*:*:*:*:*:*", "applicable": "verified", "matched": [],
+                  "source": "passive_banner", "evidence_ids": [], "kb": {"url": "u", "fetched_at": 1.0},
+                  "cvss": {"base_score": 7.7, "attack_vector": "network"}}
+        target = {"target_id": service["service_id"], "asset_id": service["asset_id"], "cpe": record["cpe"]}
+        self.evidence = {"input_snapshot_id": self.topology_id, "generated_at": "t", "targets": [target],
+                         "vulnerabilities": [record]}
+
+    def test_matching_evidence_is_attached_without_changing_the_topology_id(self):
+        attach_vulnerabilities(self.model, self.evidence)
+        doc = graph_snapshot(self.model)
+        self.assertEqual(doc["snapshot_id"], self.topology_id)
+        self.assertEqual(doc["vulnerability_layer"]["status"], "attached")
+        web = next(a for a in doc["assets"] if a["vulnerabilities"])
+        self.assertEqual((web["vulnerabilities"], web["cpe"]), (["CVE-2021-23017"], [self.evidence["targets"][0]["cpe"]]))
+        [node] = self.model.node_list("Vulnerability")
+        self.assertEqual(node["cvss_base_score"], 7.7)
+        self.assertEqual(len(self.model.edges_of("AFFECTED_BY")), 1)
+
+    def test_evidence_for_another_topology_is_not_attached(self):
+        attach_vulnerabilities(self.model, {**self.evidence, "input_snapshot_id": "other"})
+        doc = graph_snapshot(self.model)
+        self.assertEqual(doc["vulnerability_layer"]["status"], "stale")
+        self.assertEqual(doc["vulnerabilities"], [])
+        self.assertFalse(self.model.edges_of("AFFECTED_BY"))
 
 
 class ZoneTests(unittest.TestCase):

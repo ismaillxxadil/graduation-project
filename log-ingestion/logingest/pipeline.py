@@ -6,7 +6,7 @@ import json
 
 from . import SCHEMA_VERSION
 from .identity import event_id
-from .normalize import normalize, us_to_iso
+from .normalize import LOGS, normalize, us_to_iso
 from .parse import ParseError, parse_line, raw_sha256
 from .reader import Line
 from .validate import validate
@@ -42,6 +42,7 @@ def process_line(probe_id: str, log_type: str, source_id: str, path: str,
         return reject(bad.stage, bad.code, bad.details)
 
     d = n.data
+    src_key, dst_key = LOGS[log_type].columns
     row = {
         **where,
         "event_id": event_id(probe_id, log_type, sha),
@@ -51,8 +52,8 @@ def process_line(probe_id: str, log_type: str, source_id: str, path: str,
         "observed_at": us_to_iso(n.observed_at_us),
         "ingested_at": ingested_at,
         "zeek_uid": d.get("zeek_uid"),
-        "src_ip": d.get("src_ip") or d.get("client_ip"),
-        "dst_ip": d.get("dst_ip") or d.get("server_ip"),
+        "src_ip": d.get(src_key) if src_key else None,
+        "dst_ip": d.get(dst_key) if dst_key else None,
         "data_json": json.dumps(d, sort_keys=True, separators=(",", ":")),
         "quality_flags": json.dumps(n.flags, separators=(",", ":")),
     }

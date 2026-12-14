@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from logingest import store  # noqa: E402
-from logingest.config import Config, Source, load_config  # noqa: E402
+from logingest.config import Config, ConfigError, Source, load_config  # noqa: E402
 from logingest.main import Ingestor  # noqa: E402
 from logingest.reader import read_new_lines  # noqa: E402
 
@@ -167,7 +167,8 @@ class FullLoop(Tmp):
             for t in ("conn", "dhcp"):
                 shutil.copy(FIX / p / f"{t}.log", self.dir / p / f"{t}.log")
         c = ing.run_once()
-        expected = sum(len(f.read_bytes().splitlines()) for f in FIX.glob("*/*.log"))
+        expected = sum(len(f.read_bytes().splitlines()) for p in ("probe1", "probe2")
+                       for f in (FIX / p / "conn.log", FIX / p / "dhcp.log"))
         self.assertEqual((c.inserted, c.rejected), (expected, 0))
         # pc -> web1 :80 at the same moment, seen by both probes
         rows = ing.con.execute("SELECT probe_id FROM observations WHERE src_ip='10.10.10.127' "
@@ -222,7 +223,7 @@ class FullLoop(Tmp):
         log.write_bytes(b"".join(L(i) for i in range(n)))
         conf = self.dir / "c.toml"
         conf.write_text(f'database = "db/k.db"\nread_chunk_bytes = 65536\n'
-                        f'[[sources]]\nprobe_id = "probe1"\nlog_type = "conn"\npath = "{log}"\n')
+                        f'[[probes]]\nprobe_id = "probe1"\nlog_dir = "{log.parent}"\nlogs = ["conn"]\n')
         cmd = [sys.executable, "-m", "logingest", "-c", str(conf), "run"]
         p = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         db = self.dir / "db" / "k.db"
@@ -250,9 +251,18 @@ class FullLoop(Tmp):
 class ConfigFile(Tmp):
     def test_shipped_config_loads(self):
         cfg = load_config(ROOT / "config.toml")
-        self.assertEqual([s.source_id for s in cfg.sources],
-                         ["probe1:conn", "probe1:dhcp", "probe1:software",
-                          "probe2:conn", "probe2:dhcp", "probe2:software"])
+        ids = [s.source_id for s in cfg.sources]
+        self.assertIn("probe1:conn", ids)
+        self.assertIn("probe2:known_services", ids)
+        self.assertEqual(cfg.sources[0].path.name, "conn.log")
+
+    def test_probe_can_limit_logs_and_unknown_log_is_an_error(self):
+        conf = self.dir / "c.toml"
+        conf.write_text('database = "x.db"\n[[probes]]\nprobe_id = "p"\nlog_dir = "logs"\nlogs = ["dhcp"]\n')
+        self.assertEqual([s.source_id for s in load_config(conf).sources], ["p:dhcp"])
+        conf.write_text('database = "x.db"\n[[probes]]\nprobe_id = "p"\nlog_dir = "logs"\nlogs = ["weird"]\n')
+        with self.assertRaises(ConfigError):
+            load_config(conf)
 
 
 if __name__ == "__main__":
